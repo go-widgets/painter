@@ -1,5 +1,5 @@
-github.com/go-gfx/gfx v0.43.1 h1:NwC1zFpt390rPbdHwQEHgo7n/gOKZPAaX/W2SCGbzG4=
-github.com/go-gfx/gfx v0.43.1/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
+github.com/go-gfx/gfx v0.45.0 h1:iX6C4w2gyMtr/uisn9hkC8195CdoTpZ4G3yY1R4fHto=
+github.com/go-gfx/gfx v0.45.0/go.mod h1:hxlz1mE4cWElBjah97Vuw3fnP6vGZOdccg79tPO3FzY=
 github.com/go-simd/boxfilter v0.2.0 h1:K9+z/6Axd70hZNA8bxdx9g5egKAzHxJqJiMDYkBffyk=
 github.com/go-simd/boxfilter v0.2.0/go.mod h1:7qVmCWNCFD0PXzlGE52CKE/aUCmihojhB1HRbIqbxX0=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=

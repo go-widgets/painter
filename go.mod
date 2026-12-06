@@ -3,7 +3,7 @@ module github.com/go-widgets/painter
 go 1.27.3
 
 require (
-	github.com/go-gfx/gfx v0.43.1
+	github.com/go-gfx/gfx v0.45.0
 	github.com/go-simd/boxfilter v0.2.0
 )
 
