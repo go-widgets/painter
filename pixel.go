@@ -181,10 +181,8 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	// Only the rings that reach the visible part are drawn: a rect far larger
 	// than the surface has as many rings as lineW and half its side, nearly all
 	// of them off the surface.
+	// Nothing visible makes v the zero Rect, for which ringSpan returns no ring.
 	v := p.visible(r)
-	if v == (Rect{}) {
-		return
-	}
 	lo, hi := ringSpan(r, v, lineW)
 	for i := lo; i <= hi; i++ {
 		// ringSpan stops at the middle of the rect: the ring is never empty.

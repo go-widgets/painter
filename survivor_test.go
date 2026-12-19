@@ -49,10 +49,26 @@ func TestCornerDistOfAHugeOffsetIsNotWrapped(t *testing.T) {
 	}
 }
 
-// A stroke of a rectangle nothing of which shows returns at once. Without the
-// early return the ring loop runs once per ring asked for, and a caller may ask
-// for any number; the call is raced against a deadline so that a regression
-// fails here rather than hangs.
+// The strokes skip their ring loop when nothing shows because ringSpan answers
+// "no ring" for the zero Rect, wherever the rectangle is.
+func TestRingSpanOfTheZeroRectIsEmpty(t *testing.T) {
+	big := math.MaxInt / 2
+	for _, r := range []Rect{
+		{X: 0, Y: 0, W: 10, H: 10}, {X: -5, Y: -5, W: 10, H: 10}, {X: -big, Y: -big, W: 2 * big, H: 2 * big},
+		{X: math.MinInt, Y: math.MinInt, W: math.MaxInt, H: math.MaxInt}, {X: 100, Y: -100, W: 5, H: 5},
+		{X: math.MaxInt - 3, Y: 0, W: math.MaxInt, H: 4}, {X: -1, Y: -1, W: 2, H: 2},
+	} {
+		for _, n := range []int{1, 3, math.MaxInt} {
+			if lo, hi := ringSpan(r, Rect{}, n); lo <= hi {
+				t.Errorf("ringSpan(%+v, zero, %d) = [%d, %d]: rings for nothing visible", r, n, lo, hi)
+			}
+		}
+	}
+}
+
+// A stroke of a rectangle nothing of which shows draws nothing and returns at
+// once, whatever the line width; the call is raced against a deadline so that a
+// regression fails here rather than hangs.
 func TestStrokesOfAnInvisibleRectReturnWithoutWalkingTheRings(t *testing.T) {
 	huge := Rect{X: math.MinInt / 4, Y: math.MinInt / 4, W: math.MaxInt / 2, H: math.MaxInt / 2}
 	for name, draw := range map[string]func(p *PixelPainter){

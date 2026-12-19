@@ -45,6 +45,8 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	// (Nothing visible makes the visible part the zero Rect, for which ringSpan
+	// returns no ring: the outline below then paints nothing.)
 	// lineW concentric rings, inward, each with one less radius so the corners
 	// stay concentric rather than fanning out. Like StrokeRect, this used to be
 	// discarded, so a caller asking for a thicker rounded border got a hairline.
@@ -53,9 +55,6 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	}
 	// Only the rings that reach the visible part are drawn, see StrokeRect.
 	v := p.visible(r)
-	if v == (Rect{}) {
-		return
-	}
 	lo, hi := ringSpan(r, v, lineW)
 	for i := max(lo, 1); i <= hi; i++ {
 		// ringSpan stops at the middle of the rect: the ring is never empty.
