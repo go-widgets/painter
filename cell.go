@@ -94,24 +94,38 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	// The runs are cut to the visible part first: r may be far larger than the
+	// grid, and an edge the clip hides draws nothing.
+	v := p.visible(r)
+	if v == (Rect{}) {
+		return
+	}
 	x0, y0 := r.X, r.Y
-	x1, y1 := r.X+r.W-1, r.Y+r.H-1
+	x1, y1 := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
 	// corners
 	p.setFg(x0, y0, '┌', c)
 	p.setFg(x1, y0, '┐', c)
 	p.setFg(x0, y1, '└', c)
 	p.setFg(x1, y1, '┘', c)
 	// horizontals
-	for x := x0 + 1; x < x1; x++ {
+	xa, xb := clipRun(x0+1, r.W-2, v.X, v.X+v.W)
+	for x := xa; x < xb; x++ {
 		p.setFg(x, y0, '─', c)
 		p.setFg(x, y1, '─', c)
 	}
 	// verticals
-	for y := y0 + 1; y < y1; y++ {
+	ya, yb := clipRun(y0+1, r.H-2, v.Y, v.Y+v.H)
+	for y := ya; y < yb; y++ {
 		p.setFg(x0, y, '│', c)
 		p.setFg(x1, y, '│', c)
 	}
 	_ = lineW
+}
+
+// visible is the part of r this painter can write, in the caller's coordinates:
+// see [visibleRect].
+func (p *CellPainter) visible(r Rect) Rect {
+	return visibleRect(p.off, p.clip, p.W, p.H, r)
 }
 
 // FillRoundRect can't round on a cell grid (a cell is atomic), so it

@@ -43,7 +43,7 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 {
 		return
 	}
-	if len(src) < srcW*srcH*4 {
+	if !pixelsFit(len(src), srcW, srcH) {
 		return
 	}
 	dst = shiftRect(p.off, dst)
@@ -77,7 +77,7 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	prevRow, prevSY := -1, -1
 
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
-		sy := (y - dst.Y) * srcH / dst.H
+		sy := scaleIdx(y-dst.Y, srcH, dst.H)
 		srcRow := sy * srcW * 4
 		dstRow := y * p.Width * 4
 		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4
@@ -115,7 +115,7 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		}
 
 		for x := eff.X; x < eff.X+eff.W; x++ {
-			sOff := srcRow + ((x-dst.X)*srcW/dst.W)*4
+			sOff := srcRow + scaleIdx(x-dst.X, srcW, dst.W)*4
 			dOff := dstRow + x*4
 			if a := src[sOff+3]; a == 0xFF && !p.swap {
 				copy(p.Buf[dOff:dOff+4], src[sOff:sOff+4])
@@ -139,13 +139,16 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 {
 		return
 	}
-	if len(src) < srcW*srcH*4 {
+	if !pixelsFit(len(src), srcW, srcH) {
 		return
 	}
-	for dy := 0; dy < dst.H; dy++ {
-		sy := dy * srcH / dst.H
-		for dx := 0; dx < dst.W; dx++ {
-			sOff := (sy*srcW + dx*srcW/dst.W) * 4
+	// Only the cells the grid and the clip let through are visited: dst may be
+	// far larger than the grid.
+	v := p.visible(dst)
+	for y := v.Y; y < v.Y+v.H; y++ {
+		sy := scaleIdx(y-dst.Y, srcH, dst.H)
+		for x := v.X; x < v.X+v.W; x++ {
+			sOff := (sy*srcW + scaleIdx(x-dst.X, srcW, dst.W)) * 4
 			c := RGBA{R: src[sOff], G: src[sOff+1], B: src[sOff+2], A: src[sOff+3]}
 			if c.A == 0 {
 				continue
@@ -153,7 +156,7 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			// PutPixel already promotes a pixel to a filled cell and applies
 			// the clip and translation; going through it keeps one definition
 			// of what a pixel means on a grid.
-			p.PutPixel(dst.X+dx, dst.Y+dy, c)
+			p.PutPixel(x, y, c)
 		}
 	}
 }
@@ -164,7 +167,7 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 // scaled row dst begins at.
 func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
 	for i := 0; i < len(dst)/4; i++ {
-		o := ((x0 + i) * srcW / dstW) * 4
+		o := scaleIdx(x0+i, srcW, dstW) * 4
 		copy(dst[i*4:i*4+4], src[o:o+4])
 	}
 }

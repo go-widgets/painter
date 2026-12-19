@@ -178,27 +178,43 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	if lineW < 1 {
 		lineW = 1
 	}
-	for i := 0; i < lineW; i++ {
-		in := Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}
-		if in.W <= 0 || in.H <= 0 {
-			return // the rings met in the middle; anything further is outside
-		}
-		p.strokeOutline(in, c)
+	// Only the rings that reach the visible part are drawn: a rect far larger
+	// than the surface has as many rings as lineW and half its side, nearly all
+	// of them off the surface.
+	v := p.visible(r)
+	if v == (Rect{}) {
+		return
+	}
+	lo, hi := ringSpan(r, v, lineW)
+	for i := lo; i <= hi; i++ {
+		// ringSpan stops at the middle of the rect: the ring is never empty.
+		p.strokeOutline(Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}, c)
 	}
 }
 
-// strokeOutline paints the one-pixel outline of r.
+// visible is the part of r this painter can write, in the caller's coordinates:
+// see [visibleRect].
+func (p *PixelPainter) visible(r Rect) Rect {
+	return visibleRect(p.off, p.clip, p.Width, p.Height, r)
+}
+
+// strokeOutline paints the one-pixel outline of r. It walks the visible part of
+// each edge, not the edge: r may be far larger than the surface.
 func (p *PixelPainter) strokeOutline(r Rect, c RGBA) {
-	for x := r.X; x < r.X+r.W; x++ {
+	v := p.visible(r) // the zero Rect when nothing shows: every run below is then empty
+	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
+	x0, x1 := clipRun(r.X, r.W, v.X, v.X+v.W)
+	for x := x0; x < x1; x++ {
 		p.PutPixel(x, r.Y, c)
-		p.PutPixel(x, r.Y+r.H-1, c)
+		p.PutPixel(x, bottom, c)
 	}
 	// Skip the corner rows here — the horizontal runs above already painted the
 	// four corner pixels. Painting them again double-composites a translucent
 	// stroke, darkening the corners relative to the edges.
-	for y := r.Y + 1; y < r.Y+r.H-1; y++ {
+	y0, y1 := clipRun(r.Y+1, r.H-2, v.Y, v.Y+v.H)
+	for y := y0; y < y1; y++ {
 		p.PutPixel(r.X, y, c)
-		p.PutPixel(r.X+r.W-1, y, c)
+		p.PutPixel(right, y, c)
 	}
 }
 

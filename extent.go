@@ -1,0 +1,87 @@
+// Copyright (c) 2026 the go-widgets/painter authors. All rights reserved.
+// Use of this source code is governed by a BSD-3-Clause license that can be
+// found in the LICENSE file at the root of this repository.
+
+package painter
+
+import "math/bits"
+
+// This file holds the arithmetic that keeps a primitive's work proportional to
+// what it can show. A caller may hand any primitive a rectangle of any size at
+// any position (a scroll extent, a layout that overflowed, a hostile value);
+// the surface is a few thousand units wide whatever the rectangle says. A loop
+// that walks the rectangle it was given instead of its visible part runs for as
+// long as the rectangle is large, and a product of two caller sizes wraps.
+
+// visibleRect is the part of r that a primitive can write, in the CALLER's
+// coordinates: r moved by the translation in force, cut to the w x h surface and
+// to the clip, and moved back. It is the zero Rect when nothing is visible. A
+// loop over it visits every unit the primitive can write and no other, however
+// large or far away r is, and the arithmetic cannot wrap: the surface and the
+// clip are small, and a translation is bounded by clipLimit.
+func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
+	v := intersect(shiftRect(off, r), Rect{W: w, H: h})
+	if n := len(clip); n > 0 {
+		v = intersect(v, clip[n-1])
+	}
+	if v.W <= 0 || v.H <= 0 {
+		return Rect{}
+	}
+	o := currentOffset(off)
+	v.X -= o.dx
+	v.Y -= o.dy
+	return v
+}
+
+// ringSpan is the range [lo, hi] of the rings of an inward stroke that can touch
+// v, the visible part of r. Ring i is the outline of r shrunk by i on every
+// side; n rings are asked for. Rings are nested, so the visible ones are one
+// run: ring i misses v either because it lies wholly outside v (v is inside the
+// next ring, i < lo) or because it has shrunk past v (i > hi). The run is as
+// long as v is wide or tall at most, whatever n and r are. lo > hi means none.
+func ringSpan(r, v Rect, n int) (lo, hi int) {
+	right, bottom := satAdd(v.X, v.W), satAdd(v.Y, v.H)
+	rx, ry := satAdd(r.X, r.W), satAdd(r.Y, r.H)
+	hi = min(n-1, (min(r.W, r.H)-1)/2,
+		satSub(satSub(right, r.X), 1), satSub(satSub(bottom, r.Y), 1),
+		satSub(satSub(rx, v.X), 1), satSub(satSub(ry, v.Y), 1))
+	lo = max(0, min(satSub(v.X, r.X), satSub(v.Y, r.Y), satSub(rx, right), satSub(ry, bottom)))
+	return lo, hi
+}
+
+// clipRun clips the run [a, a+n) to [lo, hi), returning the clipped run's ends.
+// The end saturates, so a run that reaches beyond the int range is cut, not
+// wrapped.
+func clipRun(a, n, lo, hi int) (from, to int) {
+	return max(a, lo), min(satAdd(a, n), hi)
+}
+
+// scaleIdx is i*n/d, exact for 0 <= i < d and n > 0 even when i*n does not fit
+// an int: the nearest-neighbour index of destination unit i of d in a source n
+// units wide. The caller proves i < d, which is what keeps the quotient below
+// 2^64 and so makes the division defined.
+func scaleIdx(i, n, d int) int {
+	hi, lo := bits.Mul64(uint64(i), uint64(n))
+	if hi == 0 {
+		return int(lo / uint64(d))
+	}
+	q, _ := bits.Div64(hi, lo, uint64(d))
+	return int(q)
+}
+
+// pixelsFit reports whether a w x h RGBA image fits in n bytes: w*h*4 <= n
+// without forming the product, which wraps for w near half the int range.
+func pixelsFit(n, w, h int) bool {
+	return w <= n/4/h
+}
+
+// rowFits reports whether row*stride + w <= n, for row, stride, w >= 0, without
+// letting the product wrap.
+func rowFits(row, stride, w, n int) bool {
+	hi, lo := bits.Mul64(uint64(row), uint64(stride))
+	if hi != 0 {
+		return false
+	}
+	sum, carry := bits.Add64(lo, uint64(w), 0)
+	return carry == 0 && sum <= uint64(n)
+}

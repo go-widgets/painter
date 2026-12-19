@@ -22,8 +22,10 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 		return
 	}
 	rf := float64(rad)
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
+	// Only the visible part is walked: r may be far larger than the surface.
+	v := p.visible(r)
+	for y := v.Y; y < v.Y+v.H; y++ {
+		for x := v.X; x < v.X+v.W; x++ {
 			cov := cornerFillCoverage(x, y, r, rad, rf)
 			if cov <= 0 {
 				continue
@@ -49,37 +51,47 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	if lineW < 1 {
 		lineW = 1
 	}
-	for i := 1; i < lineW; i++ {
-		in := Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}
-		if in.W <= 0 || in.H <= 0 {
-			break
-		}
-		p.strokeRoundOutline(in, radius-i, c)
+	// Only the rings that reach the visible part are drawn, see StrokeRect.
+	v := p.visible(r)
+	if v == (Rect{}) {
+		return
+	}
+	lo, hi := ringSpan(r, v, lineW)
+	for i := max(lo, 1); i <= hi; i++ {
+		// ringSpan stops at the middle of the rect: the ring is never empty.
+		p.strokeRoundOutline(Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}, radius-i, c)
 	}
 	p.strokeRoundOutline(r, radius, c)
 }
 
-// strokeRoundOutline paints the one-pixel rounded outline of r.
+// strokeRoundOutline paints the one-pixel rounded outline of r. It walks the
+// visible part of each edge and corner, not the whole of them.
 func (p *PixelPainter) strokeRoundOutline(r Rect, radius int, c RGBA) {
 	rad := clampRadius(radius, r)
 	if rad <= 0 {
 		p.strokeOutline(r, c)
 		return
 	}
+	v := p.visible(r) // the zero Rect when nothing shows: every run below is then empty
+	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
 	// Straight edges (between the corner arcs).
-	for x := r.X + rad; x < r.X+r.W-rad; x++ {
+	x0, x1 := clipRun(r.X+rad, r.W-2*rad, v.X, v.X+v.W)
+	for x := x0; x < x1; x++ {
 		p.PutPixel(x, r.Y, c)
-		p.PutPixel(x, r.Y+r.H-1, c)
+		p.PutPixel(x, bottom, c)
 	}
-	for y := r.Y + rad; y < r.Y+r.H-rad; y++ {
+	y0, y1 := clipRun(r.Y+rad, r.H-2*rad, v.Y, v.Y+v.H)
+	for y := y0; y < y1; y++ {
 		p.PutPixel(r.X, y, c)
-		p.PutPixel(r.X+r.W-1, y, c)
+		p.PutPixel(right, y, c)
 	}
 	// Anti-aliased corner arcs: plot pixels within ~1px of the radius ring.
 	rf := float64(rad)
 	for _, cn := range corners(r, rad) {
-		for y := cn.y0; y < cn.y0+rad; y++ {
-			for x := cn.x0; x < cn.x0+rad; x++ {
+		ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
+		xa, xb := clipRun(cn.x0, rad, v.X, v.X+v.W)
+		for y := ya; y < yb; y++ {
+			for x := xa; x < xb; x++ {
 				d := cornerDist(x, y, cn.cx, cn.cy)
 				// Ring coverage peaks at 1 on the radius and falls off either
 				// side; never exceeds 1, so no upper clamp is needed.
@@ -129,26 +141,41 @@ func cornerFillCoverage(x, y int, r Rect, rad int, rf float64) float64 {
 // such rounding, and a GPU kernel can reproduce this definition exactly
 // (gpu2d's Coverage is the same function), which it cannot reproduce Hypot.
 func cornerDist(x, y int, cx, cy float64) float64 {
-	dx := int64(2*(float64(x)-cx)) + 1 // 2·(x + 0.5 − cx)
-	dy := int64(2*(float64(y)-cy)) + 1
+	fx, fy := 2*(float64(x)-cx), 2*(float64(y)-cy)
+	if math.Abs(fx) > cornerExact || math.Abs(fy) > cornerExact {
+		// A corner circle this large (a radius of a billion pixels) is no pixel
+		// grid's: the integer products below would wrap, so the distance is
+		// taken in floating point, which is as exact as such a radius can mean.
+		return math.Sqrt((fx+1)*(fx+1)+(fy+1)*(fy+1)) / 2
+	}
+	dx, dy := int64(fx)+1, int64(fy)+1 // 2·(x + 0.5 − cx)
 	return math.Sqrt(float64(dx*dx+dy*dy)) / 2
 }
 
+// cornerExact is the largest 2·|offset| for which cornerDist squares in integers:
+// its square, twice, stays far below 2^63 (and below 2^53, so it is exact in a
+// float64 too).
+const cornerExact = 1 << 24
+
 // cornerCenter returns the circle centre for whichever corner box (x,y) is in.
 func cornerCenter(x, y int, r Rect, rad int) (cx, cy float64, in bool) {
-	left := x < r.X+rad
-	right := x >= r.X+r.W-rad
-	top := y < r.Y+rad
-	bottom := y >= r.Y+r.H-rad
+	// The edges are computed saturating: a rectangle may reach past the int
+	// range, and a wrapped edge would put a corner in the middle of the fill.
+	l, rt := satAdd(r.X, rad), satSub(satAdd(r.X, r.W), rad)
+	t, bt := satAdd(r.Y, rad), satSub(satAdd(r.Y, r.H), rad)
+	left := x < l
+	right := x >= rt
+	top := y < t
+	bottom := y >= bt
 	switch {
 	case left && top:
-		return float64(r.X + rad), float64(r.Y + rad), true
+		return float64(l), float64(t), true
 	case right && top:
-		return float64(r.X + r.W - rad), float64(r.Y + rad), true
+		return float64(rt), float64(t), true
 	case left && bottom:
-		return float64(r.X + rad), float64(r.Y + r.H - rad), true
+		return float64(l), float64(bt), true
 	case right && bottom:
-		return float64(r.X + r.W - rad), float64(r.Y + r.H - rad), true
+		return float64(rt), float64(bt), true
 	}
 	return 0, 0, false
 }
@@ -160,11 +187,13 @@ type cornerBox struct {
 
 // corners returns the four rad×rad corner boxes + their circle centres.
 func corners(r Rect, rad int) [4]cornerBox {
+	l, rt := satAdd(r.X, rad), satSub(satAdd(r.X, r.W), rad)
+	t, bt := satAdd(r.Y, rad), satSub(satAdd(r.Y, r.H), rad)
 	return [4]cornerBox{
-		{r.X, r.Y, float64(r.X + rad), float64(r.Y + rad)},
-		{r.X + r.W - rad, r.Y, float64(r.X + r.W - rad), float64(r.Y + rad)},
-		{r.X, r.Y + r.H - rad, float64(r.X + rad), float64(r.Y + r.H - rad)},
-		{r.X + r.W - rad, r.Y + r.H - rad, float64(r.X + r.W - rad), float64(r.Y + r.H - rad)},
+		{r.X, r.Y, float64(l), float64(t)},
+		{rt, r.Y, float64(rt), float64(t)},
+		{r.X, bt, float64(l), float64(bt)},
+		{rt, bt, float64(rt), float64(bt)},
 	}
 }
 

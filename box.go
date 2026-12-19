@@ -93,7 +93,9 @@ type boxSpan struct {
 
 func (a boxAxis) span(x int) boxSpan {
 	if !a.down {
-		i := int(int64(x) * a.srcN / a.dstN)
+		// x*srcN is formed in 128 bits: x is below dstN, which on the axis that
+		// is NOT being reduced may be any size the caller named.
+		i := scaleIdx(x, int(a.srcN), int(a.dstN))
 		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
 	}
 	lo, hi := int64(x)*a.srcN, int64(x+1)*a.srcN

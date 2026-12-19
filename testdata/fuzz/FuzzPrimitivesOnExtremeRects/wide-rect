@@ -1,0 +1,7 @@
+go test fuzz v1
+int(-5)
+int(0)
+int(9223372036854775807)
+int(3)
+int(4)
+int(1)
