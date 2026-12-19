@@ -74,9 +74,16 @@ func NewCellPainter(w, h int) *CellPainter {
 // the background colour is set. StrokeRect overlays box characters
 // on top.
 func (p *CellPainter) FillRect(r Rect, c RGBA) {
-	for y := r.Y; y < r.Y+r.H; y++ {
-		for x := r.X; x < r.X+r.W; x++ {
-			p.set(x, y, ' ', RGBA{}, c)
+	// Where the fill may write is one rectangle, decided before the first cell:
+	// the grid and the clip bound the loops, so a fill with a huge or negative
+	// size neither runs for ever nor wraps.
+	eff := intersect(shiftRect(p.off, r), Rect{W: p.W, H: p.H})
+	if n := len(p.clip); n > 0 {
+		eff = intersect(eff, p.clip[n-1])
+	}
+	for y := eff.Y; y < eff.Y+eff.H; y++ {
+		for x := eff.X; x < eff.X+eff.W; x++ {
+			p.Cells[y*p.W+x] = Cell{Rune: ' ', Bg: c}
 		}
 	}
 }
@@ -139,22 +146,6 @@ func (p *CellPainter) Text(x, y int, s string, ink RGBA) {
 
 // Size returns width × height in cells.
 func (p *CellPainter) Size() (int, int) { return p.W, p.H }
-
-// set writes a full cell (rune + fg + bg) at (x, y), skipping any
-// out-of-bounds coordinate.
-func (p *CellPainter) set(x, y int, r rune, fg, bg RGBA) {
-	// Translated here rather than in each primitive: every write funnels
-	// through set/setFg, and shifting per public method would apply the
-	// offset once per layer of composition.
-	x, y = shiftPoint(p.off, x, y)
-	if x < 0 || y < 0 || x >= p.W || y >= p.H {
-		return
-	}
-	if !clipAllows(p.clip, x, y) {
-		return
-	}
-	p.Cells[y*p.W+x] = Cell{Rune: r, Fg: fg, Bg: bg}
-}
 
 // setFg writes a rune + fg without touching the existing bg.
 func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {

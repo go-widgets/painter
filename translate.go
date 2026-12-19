@@ -47,7 +47,10 @@ type offset struct{ dx, dy int }
 // pushOffset adds dx,dy to the enclosing translation and returns the new stack.
 func pushOffset(s []offset, dx, dy int) []offset {
 	cur := currentOffset(s)
-	return append(s, offset{dx: cur.dx + dx, dy: cur.dy + dy})
+	// The accumulated shift saturates at +-clipLimit (see clip.go) rather than
+	// wrapping: a shift that large moves everything off any surface either way,
+	// and a wrapped one could bring it back.
+	return append(s, offset{dx: clampLimit(satAdd(cur.dx, dx)), dy: clampLimit(satAdd(cur.dy, dy))})
 }
 
 // popOffset removes the innermost translation. Popping an empty stack is a
@@ -71,8 +74,8 @@ func currentOffset(s []offset) offset {
 // shiftRect and shiftPoint move a caller's coordinates into surface space.
 func shiftRect(s []offset, r Rect) Rect {
 	o := currentOffset(s)
-	r.X += o.dx
-	r.Y += o.dy
+	r.X = satAdd(r.X, o.dx)
+	r.Y = satAdd(r.Y, o.dy)
 	return r
 }
 
