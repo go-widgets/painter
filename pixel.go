@@ -55,6 +55,10 @@ func (p *PixelPainter) PushClip(r Rect) { p.clip = pushClip(p.clip, shiftRect(p.
 // PopClip removes the most recent PushClip. Implements Clipper.
 func (p *PixelPainter) PopClip() { p.clip = popClip(p.clip) }
 
+// ClipBounds reports the clip in force in the caller's coordinates. Implements
+// ClipBounder.
+func (p *PixelPainter) ClipBounds() (Rect, bool) { return clipBounds(p.clip, p.off) }
+
 // PushTranslate shifts subsequent drawing by dx,dy, on top of any enclosing
 // translation. Implements Translator.
 func (p *PixelPainter) PushTranslate(dx, dy int) { p.off = pushOffset(p.off, dx, dy) }

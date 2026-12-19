@@ -23,6 +23,38 @@ type Clipper interface {
 	PopClip()
 }
 
+// ClipBounder is an optional capability of a [Clipper]: it reads back the clip in
+// force, so a widget can skip the work whose pixels the clip would discard
+// (a terminal walking 2000 cells to repaint one row).
+//
+// ClipBounds returns the bounding rectangle of the clip in the CALLER's
+// coordinates, that is the coordinates in force for the next primitive, with any
+// [Translator] shift taken back out. ok is false when no clip is pushed (the
+// whole surface may be drawn). A clip that excludes everything is ok == true
+// with an empty Rect (W or H == 0). The rectangle is not intersected with the
+// surface: it is what the pushes asked for. Both PixelPainter and CellPainter
+// implement it; a back-end that cannot, such as the svgrec Recorder (a clip there
+// is a nested SVG group, not state), does not, and a widget draws everything.
+type ClipBounder interface {
+	ClipBounds() (r Rect, ok bool)
+}
+
+// clipBounds is the clip a painter holds, moved from surface space back into the
+// caller's coordinates by the translation in force.
+func clipBounds(clip []Rect, off []offset) (Rect, bool) {
+	if len(clip) == 0 {
+		return Rect{}, false
+	}
+	r := clip[len(clip)-1]
+	if r.W <= 0 || r.H <= 0 {
+		return Rect{}, true
+	}
+	o := currentOffset(off)
+	r.X -= o.dx
+	r.Y -= o.dy
+	return r, true
+}
+
 // intersect returns the overlap of a and b, or an empty Rect (W or H == 0) when
 // they do not overlap — an empty clip draws nothing, which is the correct result
 // for a child scrolled entirely out of view.
