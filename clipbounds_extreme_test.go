@@ -194,8 +194,6 @@ func TestClipOfFullRangeThenATranslationStillHoldsWhatIsDrawn(t *testing.T) {
 	}
 }
 
-// A degenerate clip as the OUTERMOST one, each half of the size test on its own:
-// a zero or negative width, a zero or negative height.
 // With no clip pushed there is no clip to report: ok is false, and the stack is
 // never indexed.
 func TestClipBoundsOfNoClipIsNotPresent(t *testing.T) {
@@ -207,6 +205,8 @@ func TestClipBoundsOfNoClipIsNotPresent(t *testing.T) {
 	}
 }
 
+// A degenerate clip as the OUTERMOST one, each half of the size test on its own:
+// a zero or negative width, a zero or negative height.
 func TestOutermostDegenerateClipIsEmptyButPresent(t *testing.T) {
 	for _, c := range []Rect{
 		{X: 0, Y: 0, W: 0, H: 7},
