@@ -62,9 +62,6 @@ func clipRun(a, n, lo, hi int) (from, to int) {
 // 2^64 and so makes the division defined.
 func scaleIdx(i, n, d int) int {
 	hi, lo := bits.Mul64(uint64(i), uint64(n))
-	if hi == 0 {
-		return int(lo / uint64(d))
-	}
 	q, _ := bits.Div64(hi, lo, uint64(d))
 	return int(q)
 }

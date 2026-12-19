@@ -96,10 +96,9 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	}
 	// The runs are cut to the visible part first: r may be far larger than the
 	// grid, and an edge the clip hides draws nothing.
+	// Nothing visible makes v the zero Rect: setFg clips each corner and every run
+	// below is empty, so no early return is needed (and none costs anything here).
 	v := p.visible(r)
-	if v == (Rect{}) {
-		return
-	}
 	x0, y0 := r.X, r.Y
 	x1, y1 := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
 	// corners
