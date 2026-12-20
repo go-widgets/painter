@@ -62,6 +62,12 @@ func clipRun(a, n, lo, hi int) (from, to int) {
 // 2^64 and so makes the division defined.
 func scaleIdx(i, n, d int) int {
 	hi, lo := bits.Mul64(uint64(i), uint64(n))
+	if hi == 0 {
+		// The product fits 64 bits: a plain division. Taking the 128-bit
+		// division for every pixel of DrawImage cost 27% on amd64 (measured:
+		// 269.6 us -> 344.0 us for the same image).
+		return int(lo / uint64(d))
+	}
 	q, _ := bits.Div64(hi, lo, uint64(d))
 	return int(q)
 }
