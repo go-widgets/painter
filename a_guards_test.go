@@ -60,6 +60,12 @@ func TestIntersectTakesTheSaturatingPathOnlyWhenNeeded(t *testing.T) {
 func TestDrawMaskShorterThanItsFirstRowPaintsNothing(t *testing.T) {
 	buf := make([]byte, 10*3*4)
 	p := NewPixelPainter(buf, 10, 3)
+	// A read past the mask is reported as a failed assertion, not left to crash.
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("DrawMask read past a mask too short for its first row: %v", r)
+		}
+	}()
 	mask := make([]byte, 9)
 	for i := range mask {
 		mask[i] = 255
