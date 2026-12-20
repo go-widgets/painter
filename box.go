@@ -120,6 +120,11 @@ type boxScratch struct {
 
 var boxPool = sync.Pool{New: func() any { return new(boxScratch) }}
 
+// boxRowSummed is a test seam: called once for every destination row whose
+// source rows are summed (not for a row put again from the previous one).
+// Nil outside tests.
+var boxRowSummed func()
+
 // grow returns s resized to n, reallocating only when it is too small.
 func grow[T any](s []T, n int) []T {
 	if cap(s) < n {
@@ -244,6 +249,9 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 			continue
 		}
 		prev, havePrev = vs, true
+		if boxRowSummed != nil {
+			boxRowSummed()
+		}
 		last := vs.i1 - 1
 		weight := func(i int) uint64 {
 			switch i {

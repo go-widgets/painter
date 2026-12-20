@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/rand"
 	"testing"
-	"time"
 )
 
 func checker(w, h int) []byte {
@@ -216,15 +215,55 @@ func TestBoxStretchedAxisRepeatsOneRow(t *testing.T) {
 		}
 	}
 
-	big := make([]byte, 1_000_000*4)
-	for i := range big {
-		big[i] = byte(i)
+	// Structurally: the one source row is summed once, whatever the destination
+	// height and the source width (no timing: it must hold under -race and on slow
+	// runners).
+	for _, c := range [][3]int{{4000, 100, 300}, {1_000_000, 100, 1000}, {4000, 97, 1}} {
+		big := make([]byte, c[0]*4)
+		for i := range big {
+			big[i] = byte(i)
+		}
+		sums := 0
+		boxRowSummed = func() { sums++ }
+		q := newPix(c[1], c[2])
+		q.DrawImage(Rect{W: c[1], H: c[2]}, big, c[0], 1)
+		boxRowSummed = nil
+		if sums != 1 {
+			t.Fatalf("%dx1 into %dx%d: %d row sums, want 1", c[0], c[1], c[2], sums)
+		}
 	}
-	q := newPix(100, 1000)
-	start := time.Now()
-	q.DrawImage(Rect{W: 100, H: 1000}, big, 1_000_000, 1)
-	if d := time.Since(start); d > 60*time.Millisecond {
-		t.Fatalf("1,000,000x1 into 100x1000 took %v: the source row is summed again for every destination row", d)
+}
+
+// A repeated row is put from the pixels the first sum produced, not from the
+// pooled scratch of an earlier picture: after a large opaque picture, a stretched
+// one with transparent columns draws nothing where the first row drew nothing.
+func TestBoxRepeatedRowIgnoresAnEarlierPicture(t *testing.T) {
+	for _, dw := range []int{97, 100} { // 97: the general sum, 100: whole groups
+		const sw, dh = 4000, 40
+		opaque := make([]byte, sw*4)
+		for i := range opaque {
+			opaque[i] = 0xFF
+		}
+		warm := newPix(dw, dh)
+		warm.DrawImage(Rect{W: dw, H: dh}, opaque, sw, 1)
+		src := make([]byte, sw*4)
+		for i := 2000; i < sw; i++ { // the left half stays transparent
+			src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = 10, 20, 30, byte(1+i%254)
+		}
+		one := newPix(dw, 1)
+		one.DrawImage(Rect{W: dw, H: 1}, src, sw, 1)
+		p := newPix(dw, dh)
+		p.DrawImage(Rect{W: dw, H: dh}, src, sw, 1)
+		for y := 0; y < dh; y++ {
+			for x := 0; x < dw; x++ {
+				if got, want := pixAt(p, x, y), pixAt(one, x, 0); got != want {
+					t.Fatalf("dw %d (%d,%d): %v, want %v", dw, x, y, got, want)
+				}
+			}
+		}
+		if got := pixAt(p, 0, dh-1); got.A != 0 {
+			t.Fatalf("dw %d: a transparent column shows %v", dw, got)
+		}
 	}
 }
 
