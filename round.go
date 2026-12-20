@@ -24,9 +24,10 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 	rf := float64(rad)
 	// Only the visible part is walked: r may be far larger than the surface.
 	v := p.visible(r)
+	e := cornerEdges(r, rad)
 	for y := v.Y; y < v.Y+v.H; y++ {
 		for x := v.X; x < v.X+v.W; x++ {
-			cov := cornerFillCoverage(x, y, r, rad, rf)
+			cov := cornerFillCoverage(x, y, e, rf)
 			if cov <= 0 {
 				continue
 			}
@@ -116,8 +117,8 @@ func clampRadius(radius int, r Rect) int {
 
 // cornerFillCoverage returns 1 for a pixel outside every corner box, and the
 // anti-aliased inside-coverage (0..1) for a pixel within a corner box.
-func cornerFillCoverage(x, y int, r Rect, rad int, rf float64) float64 {
-	cx, cy, in := cornerCenter(x, y, r, rad)
+func cornerFillCoverage(x, y int, e edges, rf float64) float64 {
+	cx, cy, in := cornerCenter(x, y, e)
 	if !in {
 		return 1
 	}
@@ -157,26 +158,36 @@ func cornerDist(x, y int, cx, cy float64) float64 {
 const cornerExact = 1 << 24
 
 // cornerCenter returns the circle centre for whichever corner box (x,y) is in.
-func cornerCenter(x, y int, r Rect, rad int) (cx, cy float64, in bool) {
-	// The edges are computed saturating: a rectangle may reach past the int
-	// range, and a wrapped edge would put a corner in the middle of the fill.
-	l, rt := satAdd(r.X, rad), satSub(satAdd(r.X, r.W), rad)
-	t, bt := satAdd(r.Y, rad), satSub(satAdd(r.Y, r.H), rad)
-	left := x < l
-	right := x >= rt
-	top := y < t
-	bottom := y >= bt
+func cornerCenter(x, y int, e edges) (cx, cy float64, in bool) {
+	left := x < e.l
+	right := x >= e.rt
+	top := y < e.t
+	bottom := y >= e.bt
 	switch {
 	case left && top:
-		return float64(l), float64(t), true
+		return float64(e.l), float64(e.t), true
 	case right && top:
-		return float64(rt), float64(t), true
+		return float64(e.rt), float64(e.t), true
 	case left && bottom:
-		return float64(l), float64(bt), true
+		return float64(e.l), float64(e.bt), true
 	case right && bottom:
-		return float64(rt), float64(bt), true
+		return float64(e.rt), float64(e.bt), true
 	}
 	return 0, 0, false
+}
+
+// edges are the four lines where r's corner circles start: the left and top
+// ones are x+rad and y+rad, the right and bottom ones x+w-rad and y+h-rad. They
+// are computed once per rectangle, saturating (a rectangle may reach past the int
+// range, and a wrapped edge would put a corner in the middle of the fill), not
+// once per pixel.
+type edges struct{ l, rt, t, bt int }
+
+func cornerEdges(r Rect, rad int) edges {
+	return edges{
+		l: satAdd(r.X, rad), rt: satSub(satAdd(r.X, r.W), rad),
+		t: satAdd(r.Y, rad), bt: satSub(satAdd(r.Y, r.H), rad),
+	}
 }
 
 type cornerBox struct {
@@ -186,13 +197,12 @@ type cornerBox struct {
 
 // corners returns the four rad×rad corner boxes + their circle centres.
 func corners(r Rect, rad int) [4]cornerBox {
-	l, rt := satAdd(r.X, rad), satSub(satAdd(r.X, r.W), rad)
-	t, bt := satAdd(r.Y, rad), satSub(satAdd(r.Y, r.H), rad)
+	e := cornerEdges(r, rad)
 	return [4]cornerBox{
-		{r.X, r.Y, float64(l), float64(t)},
-		{rt, r.Y, float64(rt), float64(t)},
-		{r.X, bt, float64(l), float64(bt)},
-		{rt, bt, float64(rt), float64(bt)},
+		{r.X, r.Y, float64(e.l), float64(e.t)},
+		{e.rt, r.Y, float64(e.rt), float64(e.t)},
+		{r.X, e.bt, float64(e.l), float64(e.bt)},
+		{e.rt, e.bt, float64(e.rt), float64(e.bt)},
 	}
 }
 
