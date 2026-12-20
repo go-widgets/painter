@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 func checker(w, h int) []byte {
@@ -183,6 +184,47 @@ func TestBoxEnlargedAxisStaysNearestWhenTheOtherShrinks(t *testing.T) {
 		if got, want := pixAt(q, dx, 1).R, byte(100+dx*3/4*50); got != want {
 			t.Fatalf("column %d: red %d, want %d (nearest)", dx, got, want)
 		}
+	}
+}
+
+// A picture reduced across and stretched down repeats one source row for many
+// destination rows. Each repeat must equal the row drawn on its own, with the
+// transparent and translucent pixels a skipped result leaves, and the cost must
+// follow the destination's area, not height times the source's width.
+func TestBoxStretchedAxisRepeatsOneRow(t *testing.T) {
+	const sw, dw, dh = 4000, 97, 300
+	src := make([]byte, sw*4)
+	for i := 0; i < sw; i++ {
+		a := byte(255)
+		switch {
+		case i < 700:
+			a = 0
+		case i%7 == 0:
+			a = byte(i % 251)
+		}
+		src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = byte(i), byte(i*3), byte(i*7), a
+	}
+	one := newPix(dw, 1)
+	one.DrawImage(Rect{W: dw, H: 1}, src, sw, 1)
+	p := newPix(dw, dh)
+	p.DrawImage(Rect{W: dw, H: dh}, src, sw, 1)
+	for y := 0; y < dh; y++ {
+		for x := 0; x < dw; x++ {
+			if got, want := pixAt(p, x, y), pixAt(one, x, 0); got != want {
+				t.Fatalf("(%d,%d): %v, want %v", x, y, got, want)
+			}
+		}
+	}
+
+	big := make([]byte, 1_000_000*4)
+	for i := range big {
+		big[i] = byte(i)
+	}
+	q := newPix(100, 1000)
+	start := time.Now()
+	q.DrawImage(Rect{W: 100, H: 1000}, big, 1_000_000, 1)
+	if d := time.Since(start); d > 60*time.Millisecond {
+		t.Fatalf("1,000,000x1 into 100x1000 took %v: the source row is summed again for every destination row", d)
 	}
 }
 

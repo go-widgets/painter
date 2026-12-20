@@ -115,6 +115,7 @@ type boxScratch struct {
 	v32 []uint32 // the vertical row, narrow path
 	v64 []uint64 // the vertical row, wide path
 	g32 []uint32 // the SumGroups result
+	res []RGBA   // the pixels of the last row produced
 }
 
 var boxPool = sync.Pool{New: func() any { return new(boxScratch) }}
@@ -209,20 +210,40 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 		sc.g32 = grow(sc.g32, 4*eff.W)
 	}
 
+	// res keeps the pixels of the row just produced (A == 0: nothing drawn), so a
+	// destination row that covers the very source rows, at the very weights, of
+	// the one before is put again instead of summed again: a picture stretched
+	// on one axis and reduced on the other repeats one source row for many
+	// destination rows, and each sum reads the source's whole visible width.
+	sc.res = grow(sc.res, eff.W)
 	emit := func(y, xi int, r, g, b, a uint64) {
 		if 2*a < norm {
-			return // alpha rounds to 0: nothing to draw
+			sc.res[xi] = RGBA{} // alpha rounds to 0: nothing to draw
+			return
 		}
-		put(y, xi, RGBA{
+		c := RGBA{
 			R: boxDiv(r, a),
 			G: boxDiv(g, a),
 			B: boxDiv(b, a),
 			A: uint8((2*a + norm) / (2 * norm)),
-		})
+		}
+		sc.res[xi] = c
+		put(y, xi, c)
 	}
 
+	var prev boxSpan
+	havePrev := false
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		vs := ay.span(y - dst.Y)
+		if havePrev && vs == prev {
+			for xi, c := range sc.res {
+				if c.A != 0 {
+					put(y, xi, c)
+				}
+			}
+			continue
+		}
+		prev, havePrev = vs, true
 		last := vs.i1 - 1
 		weight := func(i int) uint64 {
 			switch i {
