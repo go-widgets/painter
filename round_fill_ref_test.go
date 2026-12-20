@@ -3,6 +3,7 @@ package painter
 import (
 	"bytes"
 	"math"
+	"math/bits"
 	"testing"
 )
 
@@ -60,11 +61,12 @@ func refFillRoundRect(p *PixelPainter, r Rect, radius int, c RGBA) {
 func TestFillRoundRectMatchesPerPixelCornerTest(t *testing.T) {
 	const w, h = 48, 40
 	big := math.MaxInt
+	mid := 1 << (bits.UintSize/2 + 8) // 2^40 on 64 bits, 2^24 on 32
 	rects := []Rect{
 		{X: 3, Y: 4, W: 30, H: 20}, {X: -5, Y: -7, W: 30, H: 20}, {X: 30, Y: 25, W: 40, H: 40},
 		{X: 0, Y: 0, W: w, H: h}, {X: 10, Y: 10, W: 1, H: 1}, {X: 10, Y: 10, W: 2, H: 9},
 		{X: big - 20, Y: big - 20, W: 100, H: 100}, {X: big - 30, Y: 5, W: 100, H: 12},
-		{X: math.MinInt, Y: math.MinInt, W: big, H: big}, {X: -1 << 40, Y: -1 << 40, W: 1 << 41, H: 1 << 41},
+		{X: math.MinInt, Y: math.MinInt, W: big, H: big}, {X: -mid, Y: -mid, W: 2 * mid, H: 2 * mid},
 	}
 	for _, r := range rects {
 		for _, rad := range []int{-1, 0, 1, 2, 3, 5, 9, 17, 1 << 30} {
