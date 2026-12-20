@@ -90,6 +90,10 @@ func ordinary(r Rect) bool {
 	return uint(r.X+ordinaryLimit)|uint(r.Y+ordinaryLimit)|uint(r.W)|uint(r.H) < 2*ordinaryLimit
 }
 
+// intersectSaturated is a test seam: called each time intersect takes the
+// saturating path, which an ordinary rectangle must never need.
+var intersectSaturated func()
+
 // satAdd is a+b, saturating at the int range instead of wrapping.
 func satAdd(a, b int) int {
 	c := a + b
@@ -143,6 +147,9 @@ func intersect(a, b Rect) Rect {
 			return Rect{}
 		}
 		return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	}
+	if intersectSaturated != nil {
+		intersectSaturated()
 	}
 	x0 := max(a.X, b.X)
 	y0 := max(a.Y, b.Y)
