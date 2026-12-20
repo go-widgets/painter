@@ -76,8 +76,24 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	// source row it came from.
 	prevRow, prevSY := -1, -1
 
+	// The source row of each destination row is found once, for the first one,
+	// and stepped from there: the image is not reduced here (that went to the
+	// box filter above), so srcH <= dst.H, a step crosses into the next source
+	// row or stays in this one, and what it adds to rem stays below dst.H. This
+	// is the same index as scaleIdx(y-dst.Y, srcH, dst.H), without a 128-bit
+	// division per row.
+	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	back := dst.H - srcH // what rem must reach for the next source row to start
+
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
-		sy := scaleIdx(y-dst.Y, srcH, dst.H)
+		if y > eff.Y {
+			if rem >= back {
+				rem -= back
+				sy++
+			} else {
+				rem += srcH
+			}
+		}
 		srcRow := sy * srcW * 4
 		dstRow := y * p.Width * 4
 		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4

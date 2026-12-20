@@ -26,8 +26,25 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 	v := p.visible(r)
 	e := cornerEdges(r, rad)
 	for y := v.Y; y < v.Y+v.H; y++ {
+		// A row between the two corner bands is solid from end to end; in a
+		// band only the pixels left of e.l or from e.rt on belong to a corner
+		// circle, the run between them is solid too. (The top band wins over
+		// the bottom one, the left corner over the right one, as they always
+		// did where a saturated edge makes them overlap.)
+		band := y < e.t || y >= e.bt
+		cy := float64(e.bt)
+		if y < e.t {
+			cy = float64(e.t)
+		}
 		for x := v.X; x < v.X+v.W; x++ {
-			cov := cornerFillCoverage(x, y, e, rf)
+			cov := 1.0
+			if band && (x < e.l || x >= e.rt) {
+				cx := float64(e.rt)
+				if x < e.l {
+					cx = float64(e.l)
+				}
+				cov = cornerCoverage(cornerDist(x, y, cx, cy), rf)
+			}
 			if cov <= 0 {
 				continue
 			}
@@ -115,14 +132,9 @@ func clampRadius(radius int, r Rect) int {
 	return radius
 }
 
-// cornerFillCoverage returns 1 for a pixel outside every corner box, and the
-// anti-aliased inside-coverage (0..1) for a pixel within a corner box.
-func cornerFillCoverage(x, y int, e edges, rf float64) float64 {
-	cx, cy, in := cornerCenter(x, y, e)
-	if !in {
-		return 1
-	}
-	d := cornerDist(x, y, cx, cy)
+// cornerCoverage is the anti-aliased inside-coverage (0..1) of a pixel at
+// distance d from its corner circle's centre.
+func cornerCoverage(d, rf float64) float64 {
 	cov := rf + 0.5 - d
 	if cov < 0 {
 		return 0
@@ -156,25 +168,6 @@ func cornerDist(x, y int, cx, cy float64) float64 {
 // its square, twice, stays far below 2^63 (and below 2^53, so it is exact in a
 // float64 too).
 const cornerExact = 1 << 24
-
-// cornerCenter returns the circle centre for whichever corner box (x,y) is in.
-func cornerCenter(x, y int, e edges) (cx, cy float64, in bool) {
-	left := x < e.l
-	right := x >= e.rt
-	top := y < e.t
-	bottom := y >= e.bt
-	switch {
-	case left && top:
-		return float64(e.l), float64(e.t), true
-	case right && top:
-		return float64(e.rt), float64(e.t), true
-	case left && bottom:
-		return float64(e.l), float64(e.bt), true
-	case right && bottom:
-		return float64(e.rt), float64(e.bt), true
-	}
-	return 0, 0, false
-}
 
 // edges are the four lines where r's corner circles start: the left and top
 // ones are x+rad and y+rad, the right and bottom ones x+w-rad and y+h-rad. They

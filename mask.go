@@ -44,17 +44,19 @@ func (p *PixelPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
 		return
 	}
 
+	// A caller whose mask is shorter than the rectangle it named has a bug; the
+	// painter drops the rows it cannot read rather than panicking, exactly as it
+	// drops a short Buf. The rows that fit are the first ones, up to lastRow,
+	// found once by a division: no product of row and stride is ever formed
+	// (a stride of half the int range would wrap it to a plausible small offset).
+	need := eff.X - dst.X + eff.W
+	if need > len(mask) {
+		return
+	}
+	lastRow := satAdd(dst.Y, (len(mask)-need)/stride)
 	full := ink.A == 0xFF
-	for y := eff.Y; y < eff.Y+eff.H; y++ {
+	for y := eff.Y; y < eff.Y+eff.H && y <= lastRow; y++ {
 		dstRow := y * p.Width * 4
-		if !rowFits(y-dst.Y, stride, eff.X-dst.X+eff.W, len(mask)) {
-			// A caller whose mask is shorter than the rectangle it named has a
-			// bug; the painter drops the rows it cannot read rather than
-			// panicking, exactly as it drops a short Buf. The product is checked
-			// as it is formed: a stride of half the int range wraps it to a
-			// plausible small offset.
-			continue
-		}
 		maskRow := (y - dst.Y) * stride
 		if dstRow+(eff.X+eff.W)*4 > len(p.Buf) {
 			continue

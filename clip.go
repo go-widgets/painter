@@ -4,7 +4,10 @@
 
 package painter
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // Clipper is an optional Painter capability: while a clip rect is pushed, every
 // drawing primitive is confined to it (intersected with any enclosing clip).
@@ -74,6 +77,19 @@ const clipLimit = math.MaxInt / 4
 
 func clampLimit(v int) int { return min(max(v, -clipLimit), clipLimit) }
 
+// ordinaryLimit is 2^(bits-4): an origin within +-ordinaryLimit and an extent
+// within [0, 2*ordinaryLimit) leave room for the sum of two such rectangles'
+// edges (below 3*ordinaryLimit), so none of the saturating arithmetic is needed.
+const ordinaryLimit = 1 << (bits.UintSize - 4)
+
+// ordinary reports whether r is such a rectangle: every real layout is. One
+// comparison covers the four fields, the range being a power of two: adding
+// the limit moves the origin range onto [0, 2*ordinaryLimit) (a wrapped sum
+// lands outside it), and a negative extent is a huge unsigned number.
+func ordinary(r Rect) bool {
+	return uint(r.X+ordinaryLimit)|uint(r.Y+ordinaryLimit)|uint(r.W)|uint(r.H) < 2*ordinaryLimit
+}
+
 // satAdd is a+b, saturating at the int range instead of wrapping.
 func satAdd(a, b int) int {
 	c := a + b
@@ -119,6 +135,15 @@ func normClip(r Rect) Rect {
 // a rectangle with a huge width or an extreme origin is still intersected
 // correctly.
 func intersect(a, b Rect) Rect {
+	if ordinary(a) && ordinary(b) {
+		// Neither sum below can wrap: plain arithmetic, the same result.
+		x0, y0 := max(a.X, b.X), max(a.Y, b.Y)
+		x1, y1 := min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
+		if x1 <= x0 || y1 <= y0 {
+			return Rect{}
+		}
+		return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	}
 	x0 := max(a.X, b.X)
 	y0 := max(a.Y, b.Y)
 	x1 := min(satAdd(a.X, a.W), satAdd(b.X, b.W))

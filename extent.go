@@ -66,6 +66,17 @@ func scaleIdx(i, n, d int) int {
 	return int(q)
 }
 
+// scaleStart is scaleIdx with its remainder: the source unit of destination unit
+// i, and how far into that unit the destination unit starts, i*n - q*d (in
+// [0, d)). A caller walking consecutive destination units steps from one to the
+// next with that remainder and no division, see [DrawImage]. The same proof as
+// scaleIdx's is required (i < d).
+func scaleStart(i, n, d int) (q, rem int) {
+	hi, lo := bits.Mul64(uint64(i), uint64(n))
+	quo, r := bits.Div64(hi, lo, uint64(d))
+	return int(quo), int(r)
+}
+
 // pixelsFit reports whether a w x h RGBA image fits in n bytes: w*h*4 <= n
 // without forming the product, which wraps for w near half the int range.
 func pixelsFit(n, w, h int) bool {
