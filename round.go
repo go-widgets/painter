@@ -63,41 +63,71 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 	}
 }
 
-// StrokeRoundRect paints a 1-pixel rounded border around r. The straight runs
-// are crisp 1-px lines; the four corners are an anti-aliased quarter-ring.
+// StrokeRoundRect paints a rounded border of lineW pixels around r. The straight
+// runs are crisp 1-px lines; the four corners are an anti-aliased quarter-ring.
 func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	// (Nothing visible makes the visible part the zero Rect, for which ringSpan
-	// returns no ring: the outline below then paints nothing.)
 	// lineW concentric rings, inward, each with one less radius so the corners
 	// stay concentric rather than fanning out. Like StrokeRect, this used to be
 	// discarded, so a caller asking for a thicker rounded border got a hairline.
 	if lineW < 1 {
 		lineW = 1
 	}
-	// Only the rings that reach the visible part are drawn, see StrokeRect.
+	// Only what reaches the visible part is drawn, see StrokeRect. Nothing visible
+	// makes the visible part the zero Rect.
 	v := p.visible(r)
-	lo, hi := ringSpan(r, v, lineW)
-	for i := max(lo, 1); i <= hi; i++ {
-		// ringSpan stops at the middle of the rect: the ring is never empty.
-		p.strokeRoundOutline(Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}, radius-i, c)
+	if v.W <= 0 || v.H <= 0 {
+		return
 	}
-	p.strokeRoundOutline(r, radius, c)
+	lo, hi := ringSpan(r, v, lineW)
+	// Ring i is the outline of r shrunk by i with the radius rad0-i, rad0 being the
+	// radius clamped for r: the clamp of every ring is exactly rad0-i (the sides
+	// shrink by 2i, the half-side by i). A ring whose radius is not above 0 is a
+	// plain outline. The subtraction saturates: radius-i wrapped to a huge radius
+	// near the int minimum.
+	rad0 := clampRadius(radius, r)
+	// The straight runs and the plain rings never meet the corner arcs, nor each
+	// other, so their order does not matter; the arcs of different rings overlap
+	// and are blended in ring order (outermost last, as always), per corner.
+	for i := max(lo, 1); i <= hi; i++ {
+		p.strokeRingStraights(shrinkRect(r, i), satSub(rad0, i), c)
+	}
+	p.strokeRingStraights(r, rad0, c)
+	if rad0 <= 0 {
+		return
+	}
+	// The visible rings of a corner arc are NOT those whose straight edges are
+	// visible (the arc of an inner ring crosses the corner box of the outer ones),
+	// they are those whose circle crosses the visible part of the corner box.
+	for k := range 4 {
+		ilo, ihi := arcRings(r, rad0, k, v)
+		ihi = min(ihi, hi, rad0-1)
+		for i := max(ilo, 1); i <= ihi; i++ {
+			p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c)
+		}
+		if ilo <= 0 {
+			p.strokeRingArc(r, rad0, k, v, c)
+		}
+	}
 }
 
-// strokeRoundOutline paints the one-pixel rounded outline of r. It walks the
-// visible part of each edge and corner, not the whole of them.
-func (p *PixelPainter) strokeRoundOutline(r Rect, radius int, c RGBA) {
-	rad := clampRadius(radius, r)
+// shrinkRect is r shrunk by i on every side. ringSpan stops at the middle of r:
+// the result is never empty.
+func shrinkRect(r Rect, i int) Rect {
+	return Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}
+}
+
+// strokeRingStraights paints the plain outline of r when rad is not above 0, its
+// straight runs between the corner arcs otherwise, cut to the visible part.
+func (p *PixelPainter) strokeRingStraights(r Rect, rad int, c RGBA) {
 	if rad <= 0 {
 		p.strokeOutline(r, c)
 		return
 	}
 	v := p.visible(r) // the zero Rect when nothing shows: every run below is then empty
 	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
-	// Straight edges (between the corner arcs).
 	x0, x1 := clipRun(r.X+rad, r.W-2*rad, v.X, v.X+v.W)
 	for x := x0; x < x1; x++ {
 		p.PutPixel(x, r.Y, c)
@@ -108,24 +138,112 @@ func (p *PixelPainter) strokeRoundOutline(r Rect, radius int, c RGBA) {
 		p.PutPixel(r.X, y, c)
 		p.PutPixel(right, y, c)
 	}
-	// Anti-aliased corner arcs: plot pixels within ~1px of the radius ring.
+}
+
+// arcRings is the range [lo, hi] of the rings (see StrokeRoundRect) whose corner
+// arc k can put a pixel in v. Every ring of r shares the corner circle centre, so
+// ring i, of radius rad0-i, colours the pixels whose centre is at a distance in
+// (rad0-i-1.5, rad0-i+0.5) from it: the range of distances found in v's part of
+// the corner box gives the rings. The range is widened by one ring each way for
+// the rounding of the square roots; a ring too many costs a row walk, a ring
+// too few a wrong pixel. lo > hi means none.
+func arcRings(r Rect, rad0, k int, v Rect) (lo, hi int) {
+	cn := corners(r, rad0)[k]
+	xa, xb := clipRun(cn.x0, rad0, v.X, v.X+v.W)
+	ya, yb := clipRun(cn.y0, rad0, v.Y, v.Y+v.H)
+	if xa >= xb || ya >= yb {
+		return 1, 0
+	}
+	// Pixel centres are at x+0.5; the nearest and the farthest to the centre cx.
+	dxMin, dxMax := span(float64(xa)+0.5-cn.cx, float64(xb-1)+0.5-cn.cx)
+	dyMin, dyMax := span(float64(ya)+0.5-cn.cy, float64(yb-1)+0.5-cn.cy)
+	dMin := math.Hypot(dxMin, dyMin)
+	dMax := math.Hypot(dxMax, dyMax)
+	// ring radius ri = rad0 - i lies in (dMin-0.5, dMax+1.5); keep a ring of slack,
+	// proportional to the size for radii beyond what a float holds exactly.
+	slack := 2 + math.Abs(dMax)*0x1p-40
+	riMin := clampF(math.Floor(dMin-0.5-slack), 0, rad0)
+	riMax := clampF(math.Ceil(dMax+1.5+slack), 0, rad0)
+	return rad0 - riMax, rad0 - riMin
+}
+
+// span is the smallest and the largest |v| for v in [a, b].
+func span(a, b float64) (nearest, farthest float64) {
+	farthest = math.Max(math.Abs(a), math.Abs(b))
+	if a <= 0 && b >= 0 {
+		return 0, farthest
+	}
+	return math.Min(math.Abs(a), math.Abs(b)), farthest
+}
+
+// clampF is f as an int, held to [lo, hi]; f beyond them (or beyond the int
+// range, which a float can name) is cut, not converted.
+func clampF(f float64, lo, hi int) int {
+	if f <= float64(lo) {
+		return lo
+	}
+	if f >= float64(hi) {
+		return hi
+	}
+	return int(f)
+}
+
+// arcPixels, when set, is told how many pixels a row of an arc walks (a test
+// seam: the walk is bounded by the arc, not by the size of the corner box).
+var arcPixels func(n int)
+
+// strokeRingArc paints the anti-aliased corner arc k of the ring r (of radius
+// rad), cut to v. Each row of the corner box is walked only where the circle can
+// colour it: dx = sqrt(R²-dy²) for the inner and the outer radius, with a margin
+// for the rounding of the roots (relative to the radius: beyond 2^24 pixels the
+// distance is itself a float). Every pixel of that band goes through the one
+// formula of the whole box, so what is painted is what a walk of the whole box
+// paints.
+func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA) {
+	cn := corners(r, rad)[k]
+	xa0, xb0 := clipRun(cn.x0, rad, v.X, v.X+v.W)
+	ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
 	rf := float64(rad)
-	for _, cn := range corners(r, rad) {
-		ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
-		xa, xb := clipRun(cn.x0, rad, v.X, v.X+v.W)
-		for y := ya; y < yb; y++ {
-			for x := xa; x < xb; x++ {
-				d := cornerDist(x, y, cn.cx, cn.cy)
-				// Ring coverage peaks at 1 on the radius and falls off either
-				// side; never exceeds 1, so no upper clamp is needed.
-				cov := 1 - math.Abs(d-(rf-0.5))
-				if cov <= 0 {
-					continue
-				}
-				col := c
-				col.A = uint8(float64(c.A)*cov + 0.5)
-				p.PutPixel(x, y, col)
+	inner, outer := rf-1.5, rf+0.5
+	margin := 3 + rf*0x1p-22
+	left := k%2 == 0
+	mid := cn.cx - 0.5
+	for y := ya; y < yb; y++ {
+		dy := float64(y) + 0.5 - cn.cy
+		out := outer*outer - dy*dy
+		if out < 0 {
+			continue
+		}
+		in := 0.0
+		if inner > 0 {
+			in = math.Max(0, inner*inner-dy*dy)
+		}
+		lo, hi := math.Sqrt(in)-margin, math.Sqrt(out)+margin
+		if lo < 0 {
+			lo = 0
+		}
+		var from, to float64
+		if left {
+			from, to = mid-hi, mid-lo
+		} else {
+			from, to = mid+lo, mid+hi
+		}
+		xa := max(xa0, clampF(math.Floor(from), xa0, xb0))
+		xb := min(xb0, satAdd(clampF(math.Ceil(to), xa0, xb0), 1))
+		if arcPixels != nil {
+			arcPixels(max(0, xb-xa))
+		}
+		for x := xa; x < xb; x++ {
+			d := cornerDist(x, y, cn.cx, cn.cy)
+			// Ring coverage peaks at 1 on the radius and falls off either
+			// side; never exceeds 1, so no upper clamp is needed.
+			cov := 1 - math.Abs(d-(rf-0.5))
+			if cov <= 0 {
+				continue
 			}
+			col := c
+			col.A = uint8(float64(c.A)*cov + 0.5)
+			p.PutPixel(x, y, col)
 		}
 	}
 }
