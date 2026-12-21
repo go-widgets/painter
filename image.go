@@ -4,6 +4,8 @@
 
 package painter
 
+import "encoding/binary"
+
 // ImagePainter is an optional Painter capability: it puts a block of RGBA
 // pixels on the surface in one call.
 //
@@ -225,16 +227,28 @@ func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
 //
 //go:noinline
 func rowOpaque(row []byte) bool {
-	// Four alphas are folded into one test per round, so the speed of the scan
-	// does not hang on how the compiler lays out a one-byte loop.
-	i := 3
-	for ; i+12 < len(row); i += 16 {
-		if row[i]&row[i+4]&row[i+8]&row[i+12] != 0xFF {
+	// A little-endian 64-bit load holds two pixels, their alphas the bytes under
+	// alphaPair. Four loads are ANDed into one test per round (eight pixels, 32
+	// bytes), so the cost is a handful of word operations per round and does not
+	// hang on how a one-byte loop is laid out against a cache-line boundary.
+	// The loads are unaligned, which every target this package builds for allows.
+	const alphaPair = 0xFF000000FF000000
+	i := 0
+	for ; i+32 <= len(row); i += 32 {
+		w := binary.LittleEndian.Uint64(row[i:]) & binary.LittleEndian.Uint64(row[i+8:]) &
+			binary.LittleEndian.Uint64(row[i+16:]) & binary.LittleEndian.Uint64(row[i+24:])
+		if w&alphaPair != alphaPair {
 			return false
 		}
 	}
-	for ; i < len(row); i += 4 {
-		if row[i] != 0xFF {
+	for ; i+8 <= len(row); i += 8 {
+		if binary.LittleEndian.Uint64(row[i:])&alphaPair != alphaPair {
+			return false
+		}
+	}
+	// A last pixel, or the first four bytes of a partial one.
+	for ; i+4 <= len(row); i += 4 {
+		if row[i+3] != 0xFF {
 			return false
 		}
 	}
