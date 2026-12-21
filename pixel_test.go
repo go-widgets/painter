@@ -69,10 +69,10 @@ func TestPixelPainterPutPixelBlendOverEmpty(t *testing.T) {
 func TestPixelPainterPutPixelOutOfBoundsDropped(t *testing.T) {
 	p := newPixel(2, 2)
 	// each of these must be a no-op — no panic, no write outside buf
-	p.PutPixel(-1, 0, RGB(1, 1, 1))
-	p.PutPixel(0, -1, RGB(1, 1, 1))
-	p.PutPixel(2, 0, RGB(1, 1, 1))
-	p.PutPixel(0, 2, RGB(1, 1, 1))
+	calm(t, "PutPixel x<0", func() { p.PutPixel(-1, 0, RGB(1, 1, 1)) })
+	calm(t, "PutPixel y<0", func() { p.PutPixel(0, -1, RGB(1, 1, 1)) })
+	calm(t, "PutPixel x>=W", func() { p.PutPixel(2, 0, RGB(1, 1, 1)) })
+	calm(t, "PutPixel y>=H", func() { p.PutPixel(0, 2, RGB(1, 1, 1)) })
 	for i, b := range p.Buf {
 		if b != 0 {
 			t.Fatalf("buf[%d] = %d, want 0 (nothing should have been written)", i, b)
