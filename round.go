@@ -167,13 +167,11 @@ func arcRings(r Rect, rad0, k int, v Rect) (lo, hi int) {
 	return rad0 - riMax, rad0 - riMin
 }
 
-// span is the smallest and the largest |v| for v in [a, b].
+// span is the smallest and the largest |v| for v in [a, b]. Both ends are on
+// one side of zero: the pixels of a corner box lie wholly on one side of the
+// centre of its circle.
 func span(a, b float64) (nearest, farthest float64) {
-	farthest = math.Max(math.Abs(a), math.Abs(b))
-	if a <= 0 && b >= 0 {
-		return 0, farthest
-	}
-	return math.Min(math.Abs(a), math.Abs(b)), farthest
+	return math.Min(math.Abs(a), math.Abs(b)), math.Max(math.Abs(a), math.Abs(b))
 }
 
 // clampF is f as an int, held to [lo, hi]; f beyond them (or beyond the int
@@ -210,10 +208,9 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA) {
 	mid := cn.cx - 0.5
 	for y := ya; y < yb; y++ {
 		dy := float64(y) + 0.5 - cn.cy
-		out := outer*outer - dy*dy
-		if out < 0 {
-			continue
-		}
+		// Held at 0 against the rounding of two squares of a huge radius; the
+		// per-pixel formula below decides what is painted either way.
+		out := math.Max(0, outer*outer-dy*dy)
 		in := 0.0
 		if inner > 0 {
 			in = math.Max(0, inner*inner-dy*dy)
