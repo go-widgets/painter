@@ -172,12 +172,26 @@ func shiftPointFar(s []offset, x, y int) (int, int) {
 	return shiftExact(x, o.dx, o.ex), shiftExact(y, o.dy, o.ey)
 }
 
-func shiftPoint(s []offset, x, y int) (int, int) {
-	// The top entry is read in place: PutPixel comes here once per pixel, and
-	// copying the whole entry (the residues included) costs more than the shift.
-	if len(s) == 0 {
-		return x, y
-	}
+// shiftPoint moves (x, y) by the top translation of s, which the caller has
+// found non-empty (PutPixel and setFg test it first: a painter with no
+// translation pays for neither the call nor the read). ok is false when a sum
+// wrapped; the point is then [shiftPointSat].
+//
+// The top entry is read in place: it is reached once per pixel, and copying the
+// whole entry (the residues included) costs more than the shift. One test
+// covers both axes: an axis wrapped when its operands share a sign that the sum
+// does not. It is almost never true, so the common pixel pays two adds and one
+// branch, not two saturating adds, and the function stays small enough to be
+// inlined.
+func shiftPoint(s []offset, x, y int) (nx, ny int, ok bool) {
+	o := &s[len(s)-1]
+	nx, ny = x+o.dx, y+o.dy
+	return nx, ny, (x^nx)&(o.dx^nx)|(y^ny)&(o.dy^ny) >= 0
+}
+
+// shiftPointSat is the slow side of [shiftPoint]: a sum wrapped, so each axis is
+// saturated at the int range instead.
+func shiftPointSat(s []offset, x, y int) (int, int) {
 	o := &s[len(s)-1]
 	return satAdd(x, o.dx), satAdd(y, o.dy)
 }

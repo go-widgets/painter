@@ -22,6 +22,14 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 		return
 	}
 	rf := float64(rad)
+	// Walked in SURFACE coordinates, as StrokeRect and FillRect do: r moved by the
+	// translation once, exactly, and none left for the pixel writes. In the
+	// caller's coordinates the right edge of a box at the top of the int range is
+	// not representable and its last unit was dropped.
+	r = shiftRect(p.off, r)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
 	// Only the visible part is walked: r may be far larger than the surface.
 	v := p.visible(r)
 	e := cornerEdges(r, rad)
@@ -75,6 +83,19 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	if lineW < 1 {
 		lineW = 1
 	}
+	// Walked in SURFACE coordinates, as FillRoundRect and StrokeRect do: the sums
+	// below (v.X+v.W, ...) cannot wrap there, and the last unit of a box at the top
+	// of the int range is not lost to the caller-coordinate saturation.
+	r = shiftRect(p.off, r)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	p.strokeRoundRectSurface(r, radius, c, lineW)
+	p.off, p.far = off, far
+}
+
+// strokeRoundRectSurface is StrokeRoundRect with r in surface coordinates and no
+// translation left on p.
+func (p *PixelPainter) strokeRoundRectSurface(r Rect, radius int, c RGBA, lineW int) {
 	// Only what reaches the visible part is drawn, see StrokeRect. Nothing visible
 	// makes the visible part the zero Rect.
 	// A rectangle that shows nothing leaves no ring (lo > hi) and no arc.

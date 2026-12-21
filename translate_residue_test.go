@@ -94,12 +94,50 @@ func TestShiftRectIsExactWithResidue(t *testing.T) {
 // An empty stack and a one-deep stack must not be confused: the shifts are
 // the identity and the pushed value respectively.
 func TestShiftPointEmptyAndTop(t *testing.T) {
-	if x, y := shiftPoint(nil, 3, 4); x != 3 || y != 4 {
-		t.Fatalf("empty stack moved a point to %d,%d", x, y)
-	}
 	s := pushOffset(nil, 10, -20)
-	if x, y := shiftPoint(s, 3, 4); x != 13 || y != -16 {
-		t.Fatalf("shifted to %d,%d, want 13,-16", x, y)
+	if x, y, ok := shiftPoint(s, 3, 4); !ok || x != 13 || y != -16 {
+		t.Fatalf("shifted to %d,%d (ok %v), want 13,-16", x, y, ok)
+	}
+	if x, y := shiftPointSat(s, math.MaxInt-5, math.MinInt+5); x != math.MaxInt || y != math.MinInt {
+		t.Fatalf("saturated to %d,%d, want MaxInt,MinInt", x, y)
+	}
+	// Either axis alone wrapping is reported.
+	if _, _, ok := shiftPoint(s, 3, math.MinInt+5); ok {
+		t.Fatal("a wrapped y was not reported")
+	}
+	if _, _, ok := shiftPoint(s, math.MaxInt-5, 4); ok {
+		t.Fatal("a wrapped x was not reported")
+	}
+	// A wrapped sum saturates and is dropped, never wrapped onto the surface:
+	// MaxInt+10 would wrap to MinInt+9, and MinInt-20 to MaxInt-19.
+	tp := NewPixelPainter(make([]byte, 4*4*4), 4, 4)
+	tp.PushTranslate(10, -20)
+	tp.PutPixel(math.MaxInt, 20, RGB(1, 2, 3))
+	tp.PutPixel(0, math.MinInt, RGB(1, 2, 3))
+	for i, b := range tp.Buf {
+		if b != 0 {
+			t.Fatalf("a saturated point reached the surface (byte %d = %d)", i, b)
+		}
+	}
+	tc := NewCellPainter(4, 4)
+	tc.PushTranslate(10, -20)
+	tc.setFg(math.MaxInt, 20, 'x', RGB(1, 2, 3))
+	tc.setFg(0, math.MinInt, 'x', RGB(1, 2, 3))
+	for i, c := range tc.Cells {
+		if c.Rune != 0 && c.Rune != ' ' {
+			t.Fatalf("a saturated point reached cell %d", i)
+		}
+	}
+	// A painter with no translation moves nothing, through the same writes.
+	np := NewPixelPainter(make([]byte, 4*4*4), 4, 4)
+	np.PutPixel(2, 1, RGB(1, 2, 3))
+	if got := np.Buf[(1*4+2)*4]; got != 1 {
+		t.Fatalf("untranslated PutPixel wrote %d at (2,1), want 1", got)
+	}
+	cp := NewCellPainter(4, 4)
+	cp.setFg(2, 1, 'x', RGB(1, 2, 3))
+	if got := cp.Cells[1*4+2].Rune; got != 'x' {
+		t.Fatalf("untranslated setFg wrote %q at (2,1), want 'x'", got)
 	}
 	if x, y := shiftPointFar(nil, 3, 4); x != 3 || y != 4 {
 		t.Fatalf("far, empty stack moved a point to %d,%d", x, y)

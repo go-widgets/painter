@@ -172,6 +172,12 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	}
 	// Only the cells the grid and the clip let through are visited: dst may be
 	// far larger than the grid.
+	// Walked in SURFACE coordinates, see CellPainter.StrokeRect: the visible part in
+	// the caller's coordinates loses the unit at the top of the int range.
+	dst = shiftRect(p.off, dst)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
 	v := p.visible(dst)
 	for y := v.Y; y < v.Y+v.H; y++ {
 		sy := scaleIdx(y-dst.Y, srcH, dst.H)

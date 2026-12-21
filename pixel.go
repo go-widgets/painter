@@ -260,8 +260,10 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	if len(p.off) != 0 { // far implies a translation: the untranslated pixel reads neither
 		if p.far {
 			x, y = shiftPointFar(p.off, x, y)
+		} else if nx, ny, ok := shiftPoint(p.off, x, y); ok {
+			x, y = nx, ny
 		} else {
-			x, y = shiftPoint(p.off, x, y)
+			x, y = shiftPointSat(p.off, x, y)
 		}
 	}
 	// x and y are inside the surface here, so Width and Height are positive and
@@ -289,23 +291,25 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 //     byte included so the result over an opaque ground stays opaque.
 func (p *PixelPainter) blendInto(off int, c RGBA) {
 	b0, b1, b2 := p.order(c)
-	if c.A == 0xFF {
-		p.Buf[off] = b0
-		p.Buf[off+1] = b1
-		p.Buf[off+2] = b2
-		p.Buf[off+3] = 0xFF
+	// One bounds check for the four bytes, not one per store.
+	if c.A == 0 {
 		return
 	}
-	if c.A == 0 {
+	px := p.Buf[off : off+4 : off+4]
+	if c.A == 0xFF {
+		px[0] = b0
+		px[1] = b1
+		px[2] = b2
+		px[3] = 0xFF
 		return
 	}
 	a := uint32(c.A)
 	ia := 255 - a
 	blend := func(src, dst uint8) uint8 { return uint8((uint32(src)*a + uint32(dst)*ia + 127) / 255) }
-	p.Buf[off] = blend(b0, p.Buf[off])
-	p.Buf[off+1] = blend(b1, p.Buf[off+1])
-	p.Buf[off+2] = blend(b2, p.Buf[off+2])
-	p.Buf[off+3] = uint8(a + uint32(p.Buf[off+3])*ia/255)
+	px[0] = blend(b0, px[0])
+	px[1] = blend(b1, px[1])
+	px[2] = blend(b2, px[2])
+	px[3] = uint8(a + uint32(px[3])*ia/255)
 }
 
 // SetTextScale magnifies the built-in font by a whole number.

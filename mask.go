@@ -100,6 +100,11 @@ func (p *CellPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
 	}
 	// Only the cells the grid and the clip let through are visited: dst may be
 	// far larger than the grid.
+	// Surface coordinates, see CellPainter.DrawImage.
+	dst = shiftRect(p.off, dst)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
 	v := p.visible(dst)
 	for y := v.Y; y < v.Y+v.H; y++ {
 		dy := y - dst.Y

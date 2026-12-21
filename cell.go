@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 )
 
 // errInconsistent is what WriteANSI returns for a grid whose W, H and Cells
@@ -78,6 +79,12 @@ func (p *CellPainter) PopTranslate() {
 // its own background. A CellPainter whose W, H and Cells disagree (a negative
 // size, or fewer than W*H cells) draws nothing and WriteANSI returns an error.
 func NewCellPainter(w, h int) *CellPainter {
+	// A size that has no grid (negative, or whose area does not fit an int) is
+	// the inconsistent painter the doc describes: no cells, so nothing is drawn.
+	// w*h is not computed before the check, it could wrap into a valid length.
+	if w < 0 || h < 0 || (w > 0 && h > math.MaxInt/w) {
+		return &CellPainter{W: w, H: h}
+	}
 	cells := make([]Cell, w*h)
 	for i := range cells {
 		cells[i].Rune = ' '
@@ -200,10 +207,14 @@ func (p *CellPainter) Size() (int, int) { return p.W, p.H }
 
 // setFg writes a rune + fg without touching the existing bg.
 func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
-	if p.far {
-		x, y = shiftPointFar(p.off, x, y)
-	} else {
-		x, y = shiftPoint(p.off, x, y)
+	if len(p.off) != 0 { // far implies a translation
+		if p.far {
+			x, y = shiftPointFar(p.off, x, y)
+		} else if nx, ny, ok := shiftPoint(p.off, x, y); ok {
+			x, y = nx, ny
+		} else {
+			x, y = shiftPointSat(p.off, x, y)
+		}
 	}
 	if x < 0 || y < 0 || x >= p.W || y >= p.H {
 		return
@@ -226,6 +237,11 @@ func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
 func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 	if !p.usable() {
 		return 0, errInconsistent
+	}
+	// A grid with no column has no cell to write, however many rows it claims: the
+	// output would grow with H alone.
+	if p.W == 0 || p.H == 0 {
+		return 0, nil
 	}
 	var buf bytes.Buffer
 	for y := 0; y < p.H; y++ {
