@@ -4,6 +4,11 @@
 
 package painter
 
+import (
+	"math"
+	"math/bits"
+)
+
 // Translator is an optional Painter capability: while a translation is pushed,
 // every coordinate handed to the painter is shifted by it before anything is
 // clipped or written.
@@ -42,15 +47,53 @@ type Translator interface {
 // offset is one entry of a translation stack: the ACCUMULATED shift at that
 // depth, so reading the current translation is a look at the top rather than a
 // walk down the stack.
-type offset struct{ dx, dy int }
+//
+// The true shift is dx+ex (and dy+ey). dx, dy are that sum saturated to the int
+// range, which is what every consumer applies; ex, ey are what saturation cut
+// off, kept so that translations which cancel cancel exactly instead of leaving
+// a residue (+MaxInt then -MaxInt is zero, not a clamped value).
+type offset struct {
+	dx, dy int
+	ex, ey wide
+}
+
+// wide is a 128-bit two's complement integer: enough to hold the sum of any
+// number of int translations that a stack can reach.
+type wide struct {
+	hi int
+	lo uint
+}
+
+func wideOf(v int) wide { return wide{hi: v >> (bits.UintSize - 1), lo: uint(v)} }
+
+func (a wide) add(b wide) wide {
+	lo, c := bits.Add(a.lo, b.lo, 0)
+	return wide{hi: a.hi + b.hi + int(c), lo: lo}
+}
+
+func (a wide) sub(b wide) wide {
+	lo, c := bits.Sub(a.lo, b.lo, 0)
+	return wide{hi: a.hi - b.hi - int(c), lo: lo}
+}
+
+// sat is a saturated to the int range.
+func (a wide) sat() int {
+	if (a.hi == 0 && int(a.lo) >= 0) || (a.hi == -1 && int(a.lo) < 0) {
+		return int(a.lo)
+	}
+	if a.hi >= 0 {
+		return math.MaxInt
+	}
+	return math.MinInt
+}
 
 // pushOffset adds dx,dy to the enclosing translation and returns the new stack.
 func pushOffset(s []offset, dx, dy int) []offset {
 	cur := currentOffset(s)
-	// The accumulated shift saturates at +-clipLimit (see clip.go) rather than
-	// wrapping: a shift that large moves everything off any surface either way,
-	// and a wrapped one could bring it back.
-	return append(s, offset{dx: clampLimit(satAdd(cur.dx, dx)), dy: clampLimit(satAdd(cur.dy, dy))})
+	tx := wideOf(cur.dx).add(cur.ex).add(wideOf(dx))
+	ty := wideOf(cur.dy).add(cur.ey).add(wideOf(dy))
+	nx, ny := tx.sat(), ty.sat()
+	return append(s, offset{dx: nx, dy: ny, ex: tx.sub(wideOf(nx)), ey: ty.sub(wideOf(ny))})
 }
 
 // popOffset removes the innermost translation. Popping an empty stack is a
@@ -81,5 +124,5 @@ func shiftRect(s []offset, r Rect) Rect {
 
 func shiftPoint(s []offset, x, y int) (int, int) {
 	o := currentOffset(s)
-	return x + o.dx, y + o.dy
+	return satAdd(x, o.dx), satAdd(y, o.dy)
 }

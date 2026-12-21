@@ -261,12 +261,14 @@ func TestTranslationsSaturateInsteadOfWrapping(t *testing.T) {
 	for _, s := range xtSurfaces() {
 		s.p.PushTranslate(math.MaxInt, math.MaxInt)
 		s.p.PushTranslate(math.MaxInt, math.MaxInt)
-		if o := s.off(); o.dx != clipLimit || o.dy != clipLimit {
+		if o := s.off(); o.dx != math.MaxInt || o.dy != math.MaxInt {
 			t.Fatalf("%s: offset %+v", s.name, o)
 		}
 		s.p.PushTranslate(math.MinInt, math.MinInt)
 		s.p.PushTranslate(math.MinInt, math.MinInt)
-		if o := s.off(); o.dx != -clipLimit || o.dy != -clipLimit {
+		// 2*MaxInt + 2*MinInt is exactly -2: the excess saturation cut off
+		// is remembered, not lost.
+		if o := s.off(); o.dx != -2 || o.dy != -2 {
 			t.Fatalf("%s: offset %+v", s.name, o)
 		}
 		s.p.PushClip(Rect{X: 0, Y: 0, W: 5, H: 5})

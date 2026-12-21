@@ -18,7 +18,7 @@ import "math/bits"
 // to the clip, and moved back. It is the zero Rect when nothing is visible. A
 // loop over it visits every unit the primitive can write and no other, however
 // large or far away r is, and the arithmetic cannot wrap: the surface and the
-// clip are small, and a translation is bounded by clipLimit.
+// clip are small, and moving back out of the translation saturates.
 func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 	v := intersect(shiftRect(off, r), Rect{W: w, H: h})
 	if n := len(clip); n > 0 {
@@ -28,9 +28,12 @@ func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 		return Rect{}
 	}
 	o := currentOffset(off)
-	v.X -= o.dx
-	v.Y -= o.dy
-	return v
+	x0, x1 := satSub(v.X, o.dx), satSub(satAdd(v.X, v.W), o.dx)
+	y0, y1 := satSub(v.Y, o.dy), satSub(satAdd(v.Y, v.H), o.dy)
+	if x1 <= x0 || y1 <= y0 {
+		return Rect{}
+	}
+	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
 // ringSpan is the range [lo, hi] of the rings of an inward stroke that can touch

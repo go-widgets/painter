@@ -52,9 +52,10 @@ type ClipBounder interface {
 // caller's coordinates by the translation in force.
 //
 // A stored clip is normalised by [normClip]: every edge lies within
-// +-clipLimit and an empty clip is the zero Rect. A translation is bounded by
-// the same limit, so the arithmetic below cannot overflow, and the rectangle
-// returned has X+W and Y+H representable and W, H >= 0.
+// +-clipLimit and an empty clip is the zero Rect. The edges are moved back out
+// of the translation with saturating arithmetic, and a width is the difference
+// of two saturated edges, so the rectangle returned has X+W and Y+H
+// representable and W, H >= 0.
 func clipBounds(clip []Rect, off []offset) (Rect, bool) {
 	if len(clip) == 0 {
 		return Rect{}, false
@@ -64,15 +65,17 @@ func clipBounds(clip []Rect, off []offset) (Rect, bool) {
 		return Rect{}, true
 	}
 	o := currentOffset(off)
-	r.X -= o.dx
-	r.Y -= o.dy
-	return r, true
+	x0, x1 := satSub(r.X, o.dx), satSub(satAdd(r.X, r.W), o.dx)
+	y0, y1 := satSub(r.Y, o.dy), satSub(satAdd(r.Y, r.H), o.dy)
+	if x1 <= x0 || y1 <= y0 {
+		return Rect{}, true
+	}
+	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, true
 }
 
-// clipLimit bounds every stored clip edge and every accumulated translation. It
-// is a quarter of the int range, so that an edge moved back out of a translation
-// (at most 2*clipLimit from zero) and a width (at most 4*clipLimit) both fit,
-// and a surface is never anywhere near it: clamping to it changes no pixel.
+// clipLimit bounds every stored clip edge. It is a quarter of the int range, so
+// that a stored width (at most 2*clipLimit) fits, and a surface is never
+// anywhere near it: clamping to it changes no pixel.
 const clipLimit = math.MaxInt / 4
 
 func clampLimit(v int) int { return min(max(v, -clipLimit), clipLimit) }
