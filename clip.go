@@ -100,11 +100,11 @@ var intersectSaturated func()
 // satAdd is a+b, saturating at the int range instead of wrapping.
 func satAdd(a, b int) int {
 	c := a + b
-	if b > 0 && c < a {
-		return math.MaxInt
-	}
-	if b < 0 && c > a {
-		return math.MinInt
+	// One test for both directions: the sum wrapped when a and b share a sign
+	// that c does not.
+	// The bound is MaxInt for a >= 0 and MinInt for a < 0 (MaxInt ^ -1).
+	if (a^c)&(b^c) < 0 {
+		return math.MaxInt ^ a>>(bits.UintSize-1)
 	}
 	return c
 }
@@ -112,11 +112,9 @@ func satAdd(a, b int) int {
 // satSub is a-b, saturating at the int range instead of wrapping.
 func satSub(a, b int) int {
 	c := a - b
-	if b > 0 && c > a {
-		return math.MinInt
-	}
-	if b < 0 && c < a {
-		return math.MaxInt
+	// Wrapped when a and b differ in sign and c does not keep a's.
+	if (a^b)&(a^c) < 0 {
+		return math.MaxInt ^ a>>(bits.UintSize-1)
 	}
 	return c
 }

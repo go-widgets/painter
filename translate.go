@@ -123,6 +123,11 @@ func shiftRect(s []offset, r Rect) Rect {
 }
 
 func shiftPoint(s []offset, x, y int) (int, int) {
-	o := currentOffset(s)
+	// The top entry is read in place: PutPixel comes here once per pixel, and
+	// copying the whole entry (the residues included) costs more than the shift.
+	if len(s) == 0 {
+		return x, y
+	}
+	o := &s[len(s)-1]
 	return satAdd(x, o.dx), satAdd(y, o.dy)
 }
