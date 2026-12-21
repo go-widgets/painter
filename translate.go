@@ -128,18 +128,12 @@ func shiftRect(s []offset, r Rect) Rect {
 
 // shiftExact is v+d+e, saturated once, at the end.
 func shiftExact(v, d int, e wide) int {
-	if e == (wide{}) {
-		return satAdd(v, d)
-	}
 	return wideOf(v).add(wideOf(d)).add(e).sat()
 }
 
 // unshiftExact is v-d-e, saturated once, at the end: v moved back out of the
 // translation d+e into the caller's coordinates.
 func unshiftExact(v, d int, e wide) int {
-	if e == (wide{}) {
-		return satSub(v, d)
-	}
 	return wideOf(v).sub(wideOf(d)).sub(e).sat()
 }
 
