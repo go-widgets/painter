@@ -247,9 +247,9 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 	// destination rows, and each sum reads the source's whole visible width.
 	sc.res = grow(sc.res, eff.W)
 	emit := func(y, xi int, r, g, b, a uint64) {
+		sc.res[xi] = RGBA{} // stays so where the alpha rounds to 0: nothing to draw
 		if 2*a < norm {
-			sc.res[xi] = RGBA{} // alpha rounds to 0: nothing to draw
-			return
+			return // alpha rounds to 0: nothing to draw
 		}
 		c := RGBA{
 			R: boxDiv(r, a),

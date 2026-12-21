@@ -101,7 +101,8 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	// every ring: finding the visible rings and the band of each row costs more
 	// than the few pixels they save. The bound on rings * box keeps that walk
 	// small whatever the surface; larger corners go through the band.
-	if n := max(min(hi, rad0-1), 0) + 1; rad0 > 0 && n <= smallWalk/rad0/rad0 {
+	n := max(min(hi, rad0-1), 0) + 1
+	if rad0 > 0 && n <= smallWalk/rad0/rad0 {
 		ihi := min(hi, rad0-1)
 		// Ring-major: the four corner boxes of a ring come from one call. The
 		// corners never overlap, so only the order of the rings of ONE corner
