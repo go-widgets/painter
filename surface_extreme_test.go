@@ -84,6 +84,19 @@ func TestPixelStrokeRoundRectAtTheTopOfTheIntRange(t *testing.T) {
 	}
 }
 
+// A fully transparent colour is a no-op that touches neither the destination nor
+// the heap.
+func TestBlendIntoTransparentIsFree(t *testing.T) {
+	p := NewPixelPainter([]byte{9, 8, 7, 6}, 1, 1)
+	n := testing.AllocsPerRun(100, func() { p.blendInto(0, RGBA{R: 1, G: 2, B: 3, A: 0}) })
+	if n != 0 {
+		t.Errorf("blendInto of A=0 allocates %v times", n)
+	}
+	if !bytes.Equal(p.Buf, []byte{9, 8, 7, 6}) {
+		t.Errorf("blendInto of A=0 changed the pixel: %v", p.Buf)
+	}
+}
+
 func TestNewCellPainterOfNoGrid(t *testing.T) {
 	for _, s := range [][2]int{{-1, 1}, {1, -1}, {math.MaxInt, 2}, {2, math.MaxInt}, {math.MinInt, math.MinInt}} {
 		var p *CellPainter
