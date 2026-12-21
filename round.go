@@ -90,9 +90,9 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	// other, so their order does not matter; the arcs of different rings overlap
 	// and are blended in ring order (outermost last, as always), per corner.
 	for i := max(lo, 1); i <= hi; i++ {
-		p.strokeRingStraights(shrinkRect(r, i), satSub(rad0, i), c)
+		p.strokeRingStraights(shrinkRect(r, i), satSub(rad0, i), v, c)
 	}
-	p.strokeRingStraights(r, rad0, c)
+	p.strokeRingStraights(r, rad0, v, c)
 	// A radius not above 0 has no arc: arcRings finds an empty corner box.
 	// The visible rings of a corner arc are NOT those whose straight edges are
 	// visible (the arc of an inner ring crosses the corner box of the outer ones),
@@ -103,11 +103,18 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	// small whatever the surface; larger corners go through the band.
 	if n := max(min(hi, rad0-1), 0) + 1; rad0 > 0 && n <= smallWalk/rad0/rad0 {
 		ihi := min(hi, rad0-1)
-		for k := range 4 {
-			for i := 1; i <= ihi; i++ {
-				p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c, false)
+		// Ring-major: the four corner boxes of a ring come from one call. The
+		// corners never overlap, so only the order of the rings of ONE corner
+		// matters, and it is kept (inner rings first, the outermost last).
+		for i := 1; i <= ihi; i++ {
+			cs := corners(shrinkRect(r, i), rad0-i)
+			for k := range 4 {
+				p.strokeRingArcWhole(cs[k], rad0-i, v, c)
 			}
-			p.strokeRingArc(r, rad0, k, v, c, false)
+		}
+		cs := corners(r, rad0)
+		for k := range 4 {
+			p.strokeRingArcWhole(cs[k], rad0, v, c)
 		}
 		return
 	}
@@ -115,10 +122,10 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 		ilo, ihi := arcRings(r, rad0, k, v)
 		ihi = min(ihi, hi, rad0-1)
 		for i := max(ilo, 1); i <= ihi; i++ {
-			p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c, true)
+			p.strokeRingArc(cornerAt(shrinkRect(r, i), rad0-i, k), rad0-i, k, v, c)
 		}
 		if ilo <= 0 {
-			p.strokeRingArc(r, rad0, k, v, c, true)
+			p.strokeRingArc(cornerAt(r, rad0, k), rad0, k, v, c)
 		}
 	}
 }
@@ -136,12 +143,16 @@ func shrinkRect(r Rect, i int) Rect {
 
 // strokeRingStraights paints the plain outline of r when rad is not above 0, its
 // straight runs between the corner arcs otherwise, cut to the visible part.
-func (p *PixelPainter) strokeRingStraights(r Rect, rad int, c RGBA) {
+//
+// v is the visible part of the OUTERMOST ring, which holds every inner one: a run
+// is cut to it rather than to its own visible part (PutPixel drops what the
+// surface or the clip refuse), which spares a visibility computation per ring.
+// The zero Rect, when nothing shows, makes every run empty.
+func (p *PixelPainter) strokeRingStraights(r Rect, rad int, v Rect, c RGBA) {
 	if rad <= 0 {
 		p.strokeOutline(r, c)
 		return
 	}
-	v := p.visible(r) // the zero Rect when nothing shows: every run below is then empty
 	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
 	x0, x1 := clipRun(r.X+rad, r.W-2*rad, v.X, v.X+v.W)
 	for x := x0; x < x1; x++ {
@@ -225,18 +236,45 @@ const (
 // seam: the walk is bounded by the arc, not by the size of the corner box).
 var arcPixels func(n int)
 
-// strokeRingArc paints the anti-aliased corner arc k of the ring r (of radius
-// rad), cut to v. Each row of the corner box is walked only where the circle can
-// colour it: dx = sqrt(R²-dy²) for the inner and the outer radius, with a margin
-// for the rounding of the roots (relative to the radius: beyond 2^24 pixels the
-// distance is itself a float). Every pixel of that band goes through the one
-// formula of the whole box, so what is painted is what a walk of the whole box
-// paints.
-//
-// band false walks every row whole: for a small corner the square roots cost more
-// than the pixels they spare.
-func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bool) {
-	cn := corners(r, rad)[k]
+// strokeRingArcWhole is the same arc for a small corner, every row walked whole:
+// the square roots of the band cost more than the pixels they spare. It is a
+// loop of its own, not a flag of strokeRingArc, so that the pixel loop of the
+// usual widget border carries none of the band's set-up or per-row tests.
+func (p *PixelPainter) strokeRingArcWhole(cn cornerBox, rad int, v Rect, c RGBA) {
+	xa, xb := clipRun(cn.x0, rad, v.X, v.X+v.W)
+	ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
+	rf := float64(rad)
+	count := arcPixels // read once, not per row
+	for y := ya; y < yb; y++ {
+		if count != nil {
+			count(max(0, xb-xa))
+		}
+		fy := 2 * (float64(y) - cn.cy)
+		for x := xa; x < xb; x++ {
+			// The corner box of a small walk is at most smallWalk pixels, so every
+			// pixel is within a few hundred of the centre: well inside cornerExact.
+			d := nearCornerDist(2*(float64(x)-cn.cx), fy)
+			// Ring coverage peaks at 1 on the radius and falls off either side;
+			// never exceeds 1, so no upper clamp is needed.
+			cov := 1 - math.Abs(d-(rf-0.5))
+			if cov <= 0 {
+				continue
+			}
+			col := c
+			col.A = uint8(float64(c.A)*cov + 0.5)
+			p.PutPixel(x, y, col)
+		}
+	}
+}
+
+// strokeRingArc paints the anti-aliased corner arc k of the ring of radius rad
+// whose corner box is cn, cut to v. Each row of the corner box is walked only
+// where the circle can colour it: dx = sqrt(R²-dy²) for the inner and the outer
+// radius, with a margin for the rounding of the roots (relative to the radius:
+// beyond 2^24 pixels the distance is itself a float). Every pixel of that band
+// goes through the one formula of the whole box, so what is painted is what a
+// walk of the whole box paints.
+func (p *PixelPainter) strokeRingArc(cn cornerBox, rad, k int, v Rect, c RGBA) {
 	xa0, xb0 := clipRun(cn.x0, rad, v.X, v.X+v.W)
 	ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
 	rf := float64(rad)
@@ -247,43 +285,41 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bo
 	// radius: see bandMarginCap.
 	errE := rf * rf * 0x1p-50
 	yMargin := bandMargin + min(rf*0x1p-50, bandMarginCap)
-	left := k%2 == 0
+	left := k&1 == 0
+	count := arcPixels // read once, not per row
 	mid := cn.cx - 0.5
 	// Whether every pixel of the walk is within cornerExact of the centre, checked
 	// at the far ends of the walk once, so the loop below needs no test per pixel.
 	near := 2*max(math.Abs(float64(xa0)-cn.cx), math.Abs(float64(xb0-1)-cn.cx)) <= cornerExact &&
 		2*max(math.Abs(float64(ya)-cn.cy), math.Abs(float64(yb-1)-cn.cy)) <= cornerExact
 	for y := ya; y < yb; y++ {
-		xa, xb := xa0, xb0
-		if band {
-			dy := float64(y) + 0.5 - cn.cy
-			// Held at 0 against the rounding of two squares of a huge radius; the
-			// per-pixel formula below decides what is painted either way.
-			if math.Abs(dy) > outer+yMargin {
-				continue // the circle does not reach this row
-			}
-			out := math.Max(0, outer*outer-dy*dy)
-			in := 0.0
-			if inner > 0 {
-				in = math.Max(0, inner*inner-dy*dy)
-			}
-			so, si := math.Sqrt(out), math.Sqrt(in)
-			lo := si - bandMargin - min(errE/(si+1), bandMarginCap)
-			hi := so + bandMargin + min(errE/(so+1), bandMarginCap)
-			if lo < 0 {
-				lo = 0
-			}
-			var from, to float64
-			if left {
-				from, to = mid-hi, mid-lo
-			} else {
-				from, to = mid+lo, mid+hi
-			}
-			xa = max(xa0, clampF(math.Floor(from), xa0, xb0))
-			xb = min(xb0, satAdd(clampF(math.Ceil(to), xa0, xb0), 1))
+		dy := float64(y) + 0.5 - cn.cy
+		// Held at 0 against the rounding of two squares of a huge radius; the
+		// per-pixel formula below decides what is painted either way.
+		if math.Abs(dy) > outer+yMargin {
+			continue // the circle does not reach this row
 		}
-		if arcPixels != nil {
-			arcPixels(max(0, xb-xa))
+		out := math.Max(0, outer*outer-dy*dy)
+		in := 0.0
+		if inner > 0 {
+			in = math.Max(0, inner*inner-dy*dy)
+		}
+		so, si := math.Sqrt(out), math.Sqrt(in)
+		lo := si - bandMargin - min(errE/(si+1), bandMarginCap)
+		hi := so + bandMargin + min(errE/(so+1), bandMarginCap)
+		if lo < 0 {
+			lo = 0
+		}
+		var from, to float64
+		if left {
+			from, to = mid-hi, mid-lo
+		} else {
+			from, to = mid+lo, mid+hi
+		}
+		xa := max(xa0, clampF(math.Floor(from), xa0, xb0))
+		xb := min(xb0, satAdd(clampF(math.Ceil(to), xa0, xb0), 1))
+		if count != nil {
+			count(max(0, xb-xa))
 		}
 		for x := xa; x < xb; x++ {
 			var d float64
@@ -393,6 +429,19 @@ func corners(r Rect, rad int) [4]cornerBox {
 		{r.X, e.bt, float64(e.l), float64(e.bt)},
 		{e.rt, e.bt, float64(e.rt), float64(e.bt)},
 	}
+}
+
+// cornerAt is corners(r, rad)[k] alone: one box and one centre, not four.
+func cornerAt(r Rect, rad, k int) cornerBox {
+	e := cornerEdges(r, rad)
+	cn := cornerBox{r.X, r.Y, float64(e.l), float64(e.t)}
+	if k&1 != 0 {
+		cn.x0, cn.cx = e.rt, float64(e.rt)
+	}
+	if k&2 != 0 {
+		cn.y0, cn.cy = e.bt, float64(e.bt)
+	}
+	return cn
 }
 
 func min2(a, b int) int {

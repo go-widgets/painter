@@ -26,6 +26,22 @@ import "math/bits"
 // be representable). A caller that has translated the surface onto the top of
 // the int range does not see that single unit drawn by the rounded primitives.
 func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
+	if len(off) == 0 {
+		// No translation: nothing to move out and back, and the wide arithmetic
+		// of the general case is a measurable part of a small primitive.
+		if visibleUntranslated != nil {
+			visibleUntranslated()
+		}
+		v := intersect(r, Rect{W: w, H: h})
+		if n := len(clip); n > 0 {
+			v = intersect(v, clip[n-1])
+		}
+		x1, y1 := satAdd(v.X, v.W), satAdd(v.Y, v.H)
+		if x1 <= v.X || y1 <= v.Y {
+			return Rect{}
+		}
+		return Rect{X: v.X, Y: v.Y, W: x1 - v.X, H: y1 - v.Y}
+	}
 	v := intersect(shiftRect(off, r), Rect{W: w, H: h})
 	if n := len(clip); n > 0 {
 		v = intersect(v, clip[n-1])
@@ -38,6 +54,11 @@ func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 	}
 	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
+
+// visibleUntranslated, when set, is told that visibleRect took the path without
+// a translation (a test seam: the result is the same either way, so only the
+// call shows which path ran).
+var visibleUntranslated func()
 
 // ringSpan is the range [lo, hi] of the rings of an inward stroke that can touch
 // v, the visible part of r. Ring i is the outline of r shrunk by i on every
