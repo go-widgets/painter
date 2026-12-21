@@ -95,6 +95,16 @@ func TestBlendIntoTransparentIsFree(t *testing.T) {
 	if !bytes.Equal(p.Buf, []byte{9, 8, 7, 6}) {
 		t.Errorf("blendInto of A=0 changed the pixel: %v", p.Buf)
 	}
+	// It reads nothing at the offset either: past the buffer it still returns.
+	// The recover turns an index panic into a plain assertion failure.
+	func() {
+		defer func() {
+			if recover() != nil {
+				t.Errorf("blendInto of A=0 indexed the buffer")
+			}
+		}()
+		p.blendInto(1<<20, RGBA{A: 0})
+	}()
 }
 
 func TestNewCellPainterOfNoGrid(t *testing.T) {
