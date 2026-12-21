@@ -257,12 +257,16 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	// funnels through — FillRect, StrokeRect and the rounded pair all reach
 	// the surface by calling this. Shifting in each public method instead
 	// would apply the offset once per layer of composition.
-	if p.far {
-		x, y = shiftPointFar(p.off, x, y)
-	} else {
-		x, y = shiftPoint(p.off, x, y)
+	if len(p.off) != 0 { // far implies a translation: the untranslated pixel reads neither
+		if p.far {
+			x, y = shiftPointFar(p.off, x, y)
+		} else {
+			x, y = shiftPoint(p.off, x, y)
+		}
 	}
-	if x < 0 || y < 0 || x >= p.Width || y >= p.Height || !p.usable() {
+	// x and y are inside the surface here, so Width and Height are positive and
+	// the sign tests of usable are already paid.
+	if x < 0 || y < 0 || x >= p.Width || y >= p.Height || !areaFitsPos(len(p.Buf)/4, p.Width, p.Height) {
 		return
 	}
 	if !clipAllows(p.clip, x, y) {

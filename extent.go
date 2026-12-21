@@ -119,6 +119,12 @@ func areaFits(n, w, h int) bool {
 	if w < 0 || h < 0 {
 		return false
 	}
+	return areaFitsPos(n, w, h)
+}
+
+// areaFitsPos is areaFits for w, h >= 0, which a caller that has just compared a
+// coordinate against them already knows.
+func areaFitsPos(n, w, h int) bool {
 	hi, lo := bits.Mul64(uint64(w), uint64(h))
 	return hi == 0 && lo <= uint64(n)
 }
