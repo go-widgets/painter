@@ -129,8 +129,8 @@ func TestStrokeRectMatchesTheRingLoopItReplaced(t *testing.T) {
 					got.PushClip(*clip)
 					want.PushClip(*clip)
 				}
-				got.StrokeRect(r, ink, lw)
-				ringsNaive(r, lw, func(x, y int) { want.PutPixel(x, y, ink) })
+				calm(t, "StrokeRect", func() { got.StrokeRect(r, ink, lw) })
+				calm(t, "PutPixel ring loop", func() { ringsNaive(r, lw, func(x, y int) { want.PutPixel(x, y, ink) }) })
 				if string(got.Buf) != string(want.Buf) {
 					t.Fatalf("rect %+v clip %v lineW %d differs from the ring loop", r, clip, lw)
 				}

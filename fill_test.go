@@ -62,7 +62,7 @@ func TestFillRectMatchesTheLoopItReplaced(t *testing.T) {
 				if tc.clip != nil {
 					p.PushClip(*tc.clip)
 				}
-				f(p)
+				calm(t, "fill "+tc.name, func() { f(p) })
 				if tc.clip != nil {
 					p.PopClip()
 				}

@@ -210,7 +210,7 @@ func TestDrawImageMatchesTheLoopItReplaced(t *testing.T) {
 				if tc.clip != nil {
 					p.PushClip(*tc.clip)
 				}
-				f(p)
+				calm(t, "draw "+tc.name, func() { f(p) })
 				if tc.clip != nil {
 					p.PopClip()
 				}

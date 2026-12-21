@@ -108,7 +108,7 @@ func TestInconsistentPixelPainterDrawsNothing(t *testing.T) {
 		t.Run(pr.name, func(t *testing.T) {
 			// Control: the same call on a consistent painter paints.
 			ok := make([]byte, 8*4*4)
-			pr.draw(NewPixelPainter(ok, 8, 4))
+			calm(t, "consistent control", func() { pr.draw(NewPixelPainter(ok, 8, 4)) })
 			if painted(ok) == 0 {
 				t.Fatalf("a consistent painter painted nothing: the test cannot tell")
 			}
@@ -128,7 +128,7 @@ func TestInconsistentPixelPainterDrawsNothing(t *testing.T) {
 			}
 			// A larger buffer than the sizes need is fine.
 			big := make([]byte, 8*4*4+40)
-			pr.draw(NewPixelPainter(big, 8, 4))
+			calm(t, "oversized buffer", func() { pr.draw(NewPixelPainter(big, 8, 4)) })
 			if painted(big) == 0 {
 				t.Errorf("an oversized buffer painted nothing")
 			}
