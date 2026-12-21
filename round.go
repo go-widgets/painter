@@ -31,20 +31,26 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 		// circle, the run between them is solid too. (The top band wins over
 		// the bottom one, the left corner over the right one, as they always
 		// did where a saturated edge makes them overlap.)
-		band := y < e.t || y >= e.bt
+		if y >= e.t && y < e.bt {
+			for x := v.X; x < v.X+v.W; x++ {
+				p.PutPixel(x, y, c)
+			}
+			continue
+		}
 		cy := float64(e.bt)
 		if y < e.t {
 			cy = float64(e.t)
 		}
 		for x := v.X; x < v.X+v.W; x++ {
-			cov := 1.0
-			if band && (x < e.l || x >= e.rt) {
-				cx := float64(e.rt)
-				if x < e.l {
-					cx = float64(e.l)
-				}
-				cov = cornerCoverage(cornerDist(x, y, cx, cy), rf)
+			if x >= e.l && x < e.rt {
+				p.PutPixel(x, y, c)
+				continue
 			}
+			cx := float64(e.rt)
+			if x < e.l {
+				cx = float64(e.l)
+			}
+			cov := cornerCoverage(cornerDist(x, y, cx, cy), rf)
 			if cov <= 0 {
 				continue
 			}
