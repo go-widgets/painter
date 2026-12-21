@@ -197,8 +197,17 @@ func TestClipOfFullRangeThenATranslationStillHoldsWhatIsDrawn(t *testing.T) {
 // With no clip pushed there is no clip to report: ok is false, and the stack is
 // never indexed.
 func TestClipBoundsOfNoClipIsNotPresent(t *testing.T) {
-	if r, ok := clipBounds(nil, nil); ok || r != (Rect{}) {
-		t.Fatalf("clipBounds(nil) = %v, %v; want zero, false", r, ok)
+	var (
+		r        Rect
+		ok       bool
+		panicked any
+	)
+	func() {
+		defer func() { panicked = recover() }()
+		r, ok = clipBounds(nil, nil)
+	}()
+	if panicked != nil || ok || r != (Rect{}) {
+		t.Fatalf("clipBounds(nil) = %v, %v (panic %v); want zero, false, none", r, ok, panicked)
 	}
 	if r, ok := clipBounds([]Rect{{X: 1, Y: 2, W: 3, H: 4}}, nil); !ok || r != (Rect{X: 1, Y: 2, W: 3, H: 4}) {
 		t.Fatalf("clipBounds(one) = %v, %v", r, ok)
