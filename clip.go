@@ -38,9 +38,11 @@ type Clipper interface {
 // whole surface may be drawn). A clip that excludes everything is ok == true
 // with the zero Rect. The rectangle is not intersected with the surface: it is
 // what the pushes asked for, so it may extend far beyond it. It is the clip
-// that is drawn: Contains is true for exactly the units the painter writes, W
-// and H are never negative, and X+W and Y+H never overflow, even when the pushes
-// used extreme values (edges and translations are clamped to a quarter of the int
+// that is drawn, with one direction of guarantee: a unit outside the rectangle
+// (Contains false) is never written, while one inside it may still not be, since
+// the rectangle is not cut to the surface and a unit off the surface is not
+// written. W and H are never negative, and X+W and Y+H never overflow, even when
+// the pushes used extreme values (clip edges are clamped to a quarter of the int
 // range, far outside any surface). Both PixelPainter and CellPainter
 // implement it; a back-end that cannot, such as the svgrec Recorder (a clip there
 // is a nested SVG group, not state), does not, and a widget draws everything.
