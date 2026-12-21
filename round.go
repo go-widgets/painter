@@ -224,6 +224,10 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bo
 	margin := 3 + rf*0x1p-22
 	left := k%2 == 0
 	mid := cn.cx - 0.5
+	// Whether every pixel of the walk is within cornerExact of the centre, checked
+	// at the far ends of the walk once, so the loop below needs no test per pixel.
+	near := 2*max(math.Abs(float64(xa0)-cn.cx), math.Abs(float64(xb0-1)-cn.cx)) <= cornerExact &&
+		2*max(math.Abs(float64(ya)-cn.cy), math.Abs(float64(yb-1)-cn.cy)) <= cornerExact
 	for y := ya; y < yb; y++ {
 		xa, xb := xa0, xb0
 		if band {
@@ -252,7 +256,12 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bo
 			arcPixels(max(0, xb-xa))
 		}
 		for x := xa; x < xb; x++ {
-			d := cornerDist(x, y, cn.cx, cn.cy)
+			var d float64
+			if near {
+				d = nearCornerDist(2*(float64(x)-cn.cx), 2*(float64(y)-cn.cy))
+			} else {
+				d = cornerDist(x, y, cn.cx, cn.cy)
+			}
 			// Ring coverage peaks at 1 on the radius and falls off either
 			// side; never exceeds 1, so no upper clamp is needed.
 			cov := 1 - math.Abs(d-(rf-0.5))
@@ -300,10 +309,25 @@ func cornerDist(x, y int, cx, cy float64) float64 {
 		// A corner circle this large (a radius of a billion pixels) is no pixel
 		// grid's: the integer products below would wrap, so the distance is
 		// taken in floating point, which is as exact as such a radius can mean.
-		return math.Sqrt((fx+1)*(fx+1)+(fy+1)*(fy+1)) / 2
+		return farCornerDist(fx, fy)
 	}
+	return nearCornerDist(fx, fy)
+}
+
+// nearCornerDist is cornerDist for the doubled offsets fx, fy of a pixel, both
+// within cornerExact: the squares are taken in integers. Small enough to be
+// inlined into a pixel loop, whose caller has checked the bound once.
+func nearCornerDist(fx, fy float64) float64 {
 	dx, dy := int64(fx)+1, int64(fy)+1 // 2·(x + 0.5 − cx)
 	return math.Sqrt(float64(dx*dx+dy*dy)) / 2
+}
+
+// farCornerDist is cornerDist for offsets beyond cornerExact, kept out of line so
+// that cornerDist itself stays small enough to be inlined into the pixel loops.
+//
+//go:noinline
+func farCornerDist(fx, fy float64) float64 {
+	return math.Sqrt((fx+1)*(fx+1)+(fy+1)*(fy+1)) / 2
 }
 
 // cornerExact is the largest 2·|offset| for which cornerDist squares in integers:

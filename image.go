@@ -232,7 +232,15 @@ func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
 //
 //go:noinline
 func rowOpaque(row []byte) bool {
-	for i := 3; i < len(row); i += 4 {
+	// Four alphas are folded into one test per round, so the speed of the scan
+	// does not hang on how the compiler lays out a one-byte loop.
+	i := 3
+	for ; i+12 < len(row); i += 16 {
+		if row[i]&row[i+4]&row[i+8]&row[i+12] != 0xFF {
+			return false
+		}
+	}
+	for ; i < len(row); i += 4 {
 		if row[i] != 0xFF {
 			return false
 		}
