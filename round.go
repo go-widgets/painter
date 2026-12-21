@@ -97,17 +97,36 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	// The visible rings of a corner arc are NOT those whose straight edges are
 	// visible (the arc of an inner ring crosses the corner box of the outer ones),
 	// they are those whose circle crosses the visible part of the corner box.
+	// A small radius (the usual widget border) takes the whole corner box of
+	// every ring: finding the visible rings and the band of each row costs more
+	// than the few pixels they save. The bound on rings * box keeps that walk
+	// small whatever the surface; larger corners go through the band.
+	if n := max(min(hi, rad0-1), 0) + 1; rad0 > 0 && n <= smallWalk/rad0/rad0 {
+		ihi := min(hi, rad0-1)
+		for k := range 4 {
+			for i := 1; i <= ihi; i++ {
+				p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c, false)
+			}
+			p.strokeRingArc(r, rad0, k, v, c, false)
+		}
+		return
+	}
 	for k := range 4 {
 		ilo, ihi := arcRings(r, rad0, k, v)
 		ihi = min(ihi, hi, rad0-1)
 		for i := max(ilo, 1); i <= ihi; i++ {
-			p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c)
+			p.strokeRingArc(shrinkRect(r, i), rad0-i, k, v, c, true)
 		}
 		if ilo <= 0 {
-			p.strokeRingArc(r, rad0, k, v, c)
+			p.strokeRingArc(r, rad0, k, v, c, true)
 		}
 	}
 }
+
+// smallWalk bounds the whole-box walk of StrokeRoundRect: at most this many
+// pixels in the corner boxes of all the rings of one corner (which also bounds
+// the radius). The test divides, so a radius near the int range cannot wrap.
+const smallWalk = 1 << 14
 
 // shrinkRect is r shrunk by i on every side. ringSpan stops at the middle of r:
 // the result is never empty.
@@ -193,7 +212,10 @@ var arcPixels func(n int)
 // distance is itself a float). Every pixel of that band goes through the one
 // formula of the whole box, so what is painted is what a walk of the whole box
 // paints.
-func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA) {
+//
+// band false walks every row whole: for a small corner the square roots cost more
+// than the pixels they spare.
+func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bool) {
 	cn := corners(r, rad)[k]
 	xa0, xb0 := clipRun(cn.x0, rad, v.X, v.X+v.W)
 	ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
@@ -203,26 +225,29 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA) {
 	left := k%2 == 0
 	mid := cn.cx - 0.5
 	for y := ya; y < yb; y++ {
-		dy := float64(y) + 0.5 - cn.cy
-		// Held at 0 against the rounding of two squares of a huge radius; the
-		// per-pixel formula below decides what is painted either way.
-		out := math.Max(0, outer*outer-dy*dy)
-		in := 0.0
-		if inner > 0 {
-			in = math.Max(0, inner*inner-dy*dy)
+		xa, xb := xa0, xb0
+		if band {
+			dy := float64(y) + 0.5 - cn.cy
+			// Held at 0 against the rounding of two squares of a huge radius; the
+			// per-pixel formula below decides what is painted either way.
+			out := math.Max(0, outer*outer-dy*dy)
+			in := 0.0
+			if inner > 0 {
+				in = math.Max(0, inner*inner-dy*dy)
+			}
+			lo, hi := math.Sqrt(in)-margin, math.Sqrt(out)+margin
+			if lo < 0 {
+				lo = 0
+			}
+			var from, to float64
+			if left {
+				from, to = mid-hi, mid-lo
+			} else {
+				from, to = mid+lo, mid+hi
+			}
+			xa = max(xa0, clampF(math.Floor(from), xa0, xb0))
+			xb = min(xb0, satAdd(clampF(math.Ceil(to), xa0, xb0), 1))
 		}
-		lo, hi := math.Sqrt(in)-margin, math.Sqrt(out)+margin
-		if lo < 0 {
-			lo = 0
-		}
-		var from, to float64
-		if left {
-			from, to = mid-hi, mid-lo
-		} else {
-			from, to = mid+lo, mid+hi
-		}
-		xa := max(xa0, clampF(math.Floor(from), xa0, xb0))
-		xb := min(xb0, satAdd(clampF(math.Ceil(to), xa0, xb0), 1))
 		if arcPixels != nil {
 			arcPixels(max(0, xb-xa))
 		}
