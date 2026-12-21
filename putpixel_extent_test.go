@@ -9,7 +9,7 @@ import (
 // Buf) and the point is inside it; any other geometry paints nothing and
 // must not crash.
 func TestPutPixelOverExtremeSurfaces(t *testing.T) {
-	ints := []int{math.MinInt, math.MinInt + 1, -1 << 32, -2, -1, 0, 1, 2, 3, 1 << 32, math.MaxInt - 1, math.MaxInt}
+	ints := []int{math.MinInt, math.MinInt + 1, math.MinInt / 2, -2, -1, 0, 1, 2, 3, math.MaxInt / 2, math.MaxInt - 1, math.MaxInt}
 	for _, w := range ints {
 		for _, h := range ints {
 			for _, n := range []int{0, 4, 4 * 6} {
