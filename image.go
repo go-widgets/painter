@@ -130,8 +130,18 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			continue
 		}
 
+		sx, xrem := scaleStart(eff.X-dst.X, srcW, dst.W)
+		xback := dst.W - srcW
 		for x := eff.X; x < eff.X+eff.W; x++ {
-			sOff := srcRow + scaleIdx(x-dst.X, srcW, dst.W)*4
+			if x > eff.X {
+				if xrem >= xback {
+					xrem -= xback
+					sx++
+				} else {
+					xrem += srcW
+				}
+			}
+			sOff := srcRow + sx*4
 			dOff := dstRow + x*4
 			if a := src[sOff+3]; a == 0xFF && !p.swap {
 				copy(p.Buf[dOff:dOff+4], src[sOff:sOff+4])
@@ -181,9 +191,24 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 // source row. Both are RGBA. dstW is the width the image was scaled to, which
 // may be wider than dst when a clip trimmed it, so x0 says which column of that
 // scaled row dst begins at.
+//
+// The caller guarantees srcW <= dstW (an enlargement) and x0+len(dst)/4 <= dstW,
+// so the source column is found once and stepped, as DrawImage steps its rows:
+// each step stays in the column or crosses into the next, and what it adds to
+// rem stays below dstW.
 func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
+	q, rem := scaleStart(x0, srcW, dstW)
+	back := dstW - srcW
 	for i := 0; i < len(dst)/4; i++ {
-		o := scaleIdx(x0+i, srcW, dstW) * 4
+		if i > 0 {
+			if rem >= back {
+				rem -= back
+				q++
+			} else {
+				rem += srcW
+			}
+		}
+		o := q * 4
 		copy(dst[i*4:i*4+4], src[o:o+4])
 	}
 }
