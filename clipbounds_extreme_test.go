@@ -65,15 +65,29 @@ func xtOracle(s xtSurface, useFill bool) error {
 		return fmt.Errorf("%s: reported clip %+v overflows or is negative", s.name, r)
 	}
 	o := s.off()
+	// A shift beyond the int range is only required to be safe: the checks below
+	// need an exact shift, and a caller coordinate that exists, so they are
+	// skipped when it is not (the clip report above is checked either way).
+	if o.ex != (wide{}) || o.ey != (wide{}) {
+		return nil
+	}
 	for pass := 0; pass < 2; pass++ {
 		if pass == 1 && !useFill {
+			break
+		}
+		if _, _, ok := xtCaller(0, 0, o); pass == 1 && !ok {
+			break // the fill rectangle cannot be written down
+		}
+		if _, _, ok := xtCaller(xtW-1, xtH-1, o); pass == 1 && !ok {
 			break
 		}
 		s.reset()
 		if pass == 0 {
 			for sy := 0; sy < xtH; sy++ {
 				for sx := 0; sx < xtW; sx++ {
-					s.put(sx-o.dx, sy-o.dy)
+					if _, _, ok := xtCaller(sx, sy, o); ok {
+						s.put(sx-o.dx, sy-o.dy)
+					}
 				}
 			}
 		} else {
@@ -81,7 +95,10 @@ func xtOracle(s xtSurface, useFill bool) error {
 		}
 		for sy := 0; sy < xtH; sy++ {
 			for sx := 0; sx < xtW; sx++ {
-				cx, cy := sx-o.dx, sy-o.dy
+				cx, cy, exists := xtCaller(sx, sy, o)
+				if !exists {
+					continue
+				}
 				want := !ok || (xtIn(cx, r.X, r.W) && xtIn(cy, r.Y, r.H))
 				if got := s.wrote(sx, sy); got != want {
 					return fmt.Errorf("%s pass %d: surface (%d,%d) caller (%d,%d): written=%v, reported clip %+v ok=%v says %v",
@@ -91,6 +108,15 @@ func xtOracle(s xtSurface, useFill bool) error {
 		}
 	}
 	return nil
+}
+
+// xtCaller is the caller coordinate that lands on surface unit (sx, sy) under o,
+// and whether there is one: sx-dx wraps when no int caller coordinate reaches
+// the unit.
+func xtCaller(sx, sy int, o offset) (cx, cy int, ok bool) {
+	cx, cy = sx-o.dx, sy-o.dy
+	wrapped := (o.dx > 0 && cx > sx) || (o.dx < 0 && cx < sx) || (o.dy > 0 && cy > sy) || (o.dy < 0 && cy < sy)
+	return cx, cy, !wrapped
 }
 
 var xtExtremes = []int{math.MaxInt, math.MinInt, math.MaxInt32, math.MinInt32, math.MaxInt / 2, math.MinInt / 2, math.MaxInt - xtW, math.MinInt + xtW}
