@@ -23,8 +23,11 @@ import "math/bits"
 // Saturation has one visible consequence, at the very end of the int range: the
 // right edge of the result is X+W, which cannot exceed MaxInt, so the unit at
 // coordinate MaxInt itself is never in it (and nor in a Rect, whose own X+W must
-// be representable). A caller that has translated the surface onto the top of
-// the int range does not see that single unit drawn by the rounded primitives.
+// be representable). The primitives that walk the result in the caller's
+// coordinates (the rounded pair) therefore do not draw that
+// single unit when the translation puts it on the surface. StrokeRect
+// does not use the caller's coordinates: it moves r onto the surface first, as
+// FillRect does, and draws every unit.
 func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 	if len(off) == 0 {
 		// No translation: nothing to move out and back, and the wide arithmetic

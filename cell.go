@@ -103,6 +103,11 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	// Walked in SURFACE coordinates, as PixelPainter.StrokeRect does: r moved by
+	// the translation once, exactly, and none left for the writes below.
+	r = shiftRect(p.off, r)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
 	// The runs are cut to the visible part first: r may be far larger than the
 	// grid, and an edge the clip hides draws nothing.
 	// Nothing visible makes v the zero Rect: setFg clips each corner and every run
@@ -127,6 +132,7 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 		p.setFg(x0, y, '│', c)
 		p.setFg(x1, y, '│', c)
 	}
+	p.off, p.far = off, far
 	_ = lineW
 }
 

@@ -188,6 +188,13 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	if lineW < 1 {
 		lineW = 1
 	}
+	// The rings are walked in SURFACE coordinates, the way FillRect does: r moved
+	// by the translation once, exactly, with no translation left for the pixel
+	// writes below. In the caller's coordinates the right edge of a box at the
+	// top of the int range is not representable and its units were dropped.
+	r = shiftRect(p.off, r)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
 	// Only the rings that reach the visible part are drawn: a rect far larger
 	// than the surface has as many rings as lineW and half its side, nearly all
 	// of them off the surface.
@@ -198,6 +205,7 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 		// ringSpan stops at the middle of the rect: the ring is never empty.
 		p.strokeOutline(Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}, c)
 	}
+	p.off, p.far = off, far
 }
 
 // visible is the part of r this painter can write, in the caller's coordinates:
