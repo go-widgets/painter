@@ -205,9 +205,6 @@ func boxHSpan[T uint32 | uint64](v []T, s *boxSpan, lo int) (r, g, b, a uint64) 
 func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 	boxReduce(dst, eff, src, srcW, srcH, func(y, xi int, c RGBA) {
 		dOff := y*p.Width*4 + (eff.X+xi)*4
-		if dOff+4 > len(p.Buf) {
-			return // a Buf shorter than Width*Height*4 is tolerated, like PutPixel
-		}
 		if c.A == 0xFF && !p.swap {
 			p.Buf[dOff], p.Buf[dOff+1], p.Buf[dOff+2], p.Buf[dOff+3] = c.R, c.G, c.B, 0xFF
 		} else {

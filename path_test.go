@@ -434,8 +434,8 @@ func TestCompositeClampAndZeroAlpha(t *testing.T) {
 func TestCompositeNegativeOriginClampsAndShortBuffer(t *testing.T) {
 	// White-box for composite's up-front intersection. A grid whose origin is
 	// off the top-left (ox,oy < 0) must clamp to the surface (exercises the
-	// x0<0 / y0<0 branches), and an under-sized buffer must drop the pixels it
-	// cannot hold (the off+3 >= len(Buf) guard) instead of panicking.
+	// x0<0 / y0<0 branches). An under-sized buffer never reaches composite: the
+	// path primitives refuse it first (see inconsistent_test.go).
 	p := NewPixelPainter(make([]byte, 4*3*3), 3, 3)
 	cov := make([]float64, 9) // 3x3 grid at origin (-1,-1)
 	for i := range cov {
@@ -445,17 +445,6 @@ func TestCompositeNegativeOriginClampsAndShortBuffer(t *testing.T) {
 	// Only the on-surface part (grid cells 1..2 in each axis -> pixels 0..1) inks.
 	if alphaAt(p, 0, 0) != 0xFF {
 		t.Errorf("clamped pixel (0,0) alpha = %d, want 255", alphaAt(p, 0, 0))
-	}
-
-	// Under-sized buffer: Width/Height claim 4x4 but the buffer holds one pixel.
-	short := NewPixelPainter(make([]byte, 4), 4, 4)
-	full := make([]float64, 16)
-	for i := range full {
-		full[i] = 1
-	}
-	short.composite(full, 0, 0, 4, 4, RGB(0, 0xFF, 0)) // must not panic
-	if short.Buf[3] != 0xFF {
-		t.Errorf("in-range pixel alpha = %d, want 255", short.Buf[3])
 	}
 }
 

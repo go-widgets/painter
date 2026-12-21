@@ -86,20 +86,19 @@ func TestFillRectMatchesTheLoopItReplaced(t *testing.T) {
 	}
 }
 
-// A Buf shorter than Width*Height*4 is tolerated rather than fatal, the same
-// way PutPixel tolerates it.
+// A Buf shorter than Width*Height*4 is an inconsistent painter: it draws
+// nothing, on the opaque and the translucent path alike.
 func TestFillRectShortBuffer(t *testing.T) {
 	p := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	p.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 255})
-	if p.Buf[3] == 0 {
-		t.Error("the rows that did fit were not filled")
+	if p.Buf[3] != 0 {
+		t.Error("an inconsistent painter was filled")
 	}
 
-	// The translucent path walks the same rows and must tolerate it too.
 	q := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	q.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 128})
-	if q.Buf[3] == 0 {
-		t.Error("the rows that did fit were not blended")
+	if q.Buf[3] != 0 {
+		t.Error("an inconsistent painter was blended")
 	}
 }
 

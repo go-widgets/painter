@@ -267,14 +267,16 @@ func TestBoxRepeatedRowIgnoresAnEarlierPicture(t *testing.T) {
 	}
 }
 
-// A Buf shorter than Width*Height*4 is tolerated like PutPixel tolerates it: the
-// rows that do not fit are skipped, not fatal.
-func TestBoxDownscaleSkipsRowsBeyondAShortBuf(t *testing.T) {
+// A Buf shorter than Width*Height*4 is an inconsistent painter: it draws
+// nothing, and does not panic.
+func TestBoxDownscaleDrawsNothingOnAShortBuf(t *testing.T) {
 	p := newPix(8, 8)
 	p.Buf = p.Buf[:8*4*3] // three rows of eight
 	p.DrawImage(Rect{W: 8, H: 8}, checker(16, 16), 16, 16)
-	if got := pixAt(p, 0, 2); got.A != 255 {
-		t.Fatalf("a row that fits was not drawn: %v", got)
+	for i, b := range p.Buf {
+		if b != 0 {
+			t.Fatalf("byte %d = %d on an inconsistent painter", i, b)
+		}
 	}
 }
 
@@ -445,8 +447,8 @@ func TestBoxSkipsTransparentPixels(t *testing.T) {
 	}
 }
 
-// A buffer shorter than Width*Height*4 is tolerated.
-func TestBoxShortBufIsTolerated(t *testing.T) {
+// A buffer shorter than Width*Height*4 draws nothing and does not panic.
+func TestBoxShortBufDrawsNothing(t *testing.T) {
 	p := newPix(8, 8)
 	p.Buf = p.Buf[:10]
 	src := make([]byte, 32*32*4)
@@ -454,7 +456,7 @@ func TestBoxShortBufIsTolerated(t *testing.T) {
 		src[i] = 0xFF
 	}
 	noPanic(t, "short Buf", func() { p.DrawImage(Rect{W: 8, H: 8}, src, 32, 32) })
-	if p.Buf[0] != 0xFF || p.Buf[4] != 0xFF {
-		t.Fatalf("the pixels that fit were not drawn: %v", p.Buf[:8])
+	if p.Buf[0] != 0 || p.Buf[4] != 0 {
+		t.Fatalf("an inconsistent painter drew: %v", p.Buf[:8])
 	}
 }

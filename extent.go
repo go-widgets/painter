@@ -113,6 +113,19 @@ func pixelsFit(n, w, h int) bool {
 	return w <= n/4/h
 }
 
+// areaFits reports whether a w x h surface fits in n units: w, h >= 0 and
+// w*h <= n, without forming a product that wraps (a 32-bit int wraps at 32768
+// square). A painter asks it once per primitive of the sizes it was built with:
+// where it is false the painter's fields disagree and it draws nothing, so no
+// index below is ever computed from sizes the buffer does not back.
+func areaFits(n, w, h int) bool {
+	if w < 0 || h < 0 {
+		return false
+	}
+	hi, lo := bits.Mul64(uint64(w), uint64(h))
+	return hi == 0 && lo <= uint64(n)
+}
+
 // rowFits reports whether row*stride + w <= n, for row, stride, w >= 0, without
 // letting the product wrap.
 func rowFits(row, stride, w, n int) bool {

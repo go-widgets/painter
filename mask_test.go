@@ -192,7 +192,7 @@ func TestDrawMaskRejectsNonsense(t *testing.T) {
 	}
 }
 
-// A short Buf is tolerated the way PutPixel tolerates it.
+// A short Buf is an inconsistent painter: nothing is drawn.
 func TestDrawMaskShortBuffer(t *testing.T) {
 	p := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	m := make([]byte, 16)
@@ -200,8 +200,8 @@ func TestDrawMaskShortBuffer(t *testing.T) {
 		m[i] = 255
 	}
 	p.DrawMask(Rect{X: 0, Y: 0, W: 4, H: 4}, m, 4, RGBA{R: 1, G: 2, B: 3, A: 255})
-	if p.Buf[3] == 0 {
-		t.Error("the rows that did fit were not painted")
+	if p.Buf[3] != 0 {
+		t.Error("an inconsistent painter was painted")
 	}
 }
 

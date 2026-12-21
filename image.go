@@ -40,7 +40,7 @@ type ImagePainter interface {
 // of the painter uses, so translucent images look identical to the per-PutPixel
 // version that came before.
 func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
-	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 {
+	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 || !p.usable() {
 		return
 	}
 	if !pixelsFit(len(src), srcW, srcH) {
@@ -101,13 +101,6 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		srcRow := sy * srcW * 4
 		dstRow := y * p.Width * 4
 		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4
-
-		// A caller may hand over a Buf shorter than Width*Height*4, exactly as
-		// PutPixel tolerates; a row that does not fit is skipped rather than
-		// fatal.
-		if hi > len(p.Buf) {
-			continue
-		}
 
 		// A repeat is settled before anything is read from the source. prevSY
 		// only holds a source row that was written whole, so matching it proves

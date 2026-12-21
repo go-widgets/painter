@@ -16,7 +16,7 @@ var _ PathPainter = (*PixelPainter)(nil)
 
 // FillPath fills pth with c under rule. See PathPainter.FillPath.
 func (p *PixelPainter) FillPath(pth *Path, c RGBA, rule FillRule) {
-	if pth == nil || c.A == 0 {
+	if pth == nil || c.A == 0 || !p.usable() {
 		return
 	}
 	cov, ox, oy, w, h, ok := p.rz.Fill(p.shiftPath(pth), rule, p.Width, p.Height)
@@ -31,7 +31,7 @@ func (p *PixelPainter) FillPath(pth *Path, c RGBA, rule FillRule) {
 // segment and a round join/cap disk at every vertex) is computed by the vector
 // rasterizer and composited once.
 func (p *PixelPainter) StrokePath(pth *Path, c RGBA, width float64) {
-	if pth == nil || c.A == 0 {
+	if pth == nil || c.A == 0 || !p.usable() {
 		return
 	}
 	cov, ox, oy, w, h, ok := p.rz.Stroke(p.shiftPath(pth), width, p.Width, p.Height)
@@ -127,9 +127,6 @@ func (p *PixelPainter) composite(cov []float64, ox, oy, w, h int, c RGBA) {
 				continue
 			}
 			off := (y*p.Width + x) * 4
-			if off+3 >= len(p.Buf) {
-				continue // degenerate under-sized buffer; PutPixel drops these too
-			}
 			p.blendInto(off, col)
 		}
 	}

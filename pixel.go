@@ -77,9 +77,11 @@ func (p *PixelPainter) PopTranslate() {
 }
 
 // NewPixelPainter builds a fresh painter over an already-allocated
-// buffer. The buffer must be exactly `4*width*height` bytes; a
-// mismatch is not policed here (the primitive calls just no-op on
-// out-of-bounds writes).
+// buffer. The buffer must hold `4*width*height` bytes at least. A painter
+// whose width, height and buffer disagree (a negative size, or a buffer too
+// short) is not refused here: every primitive on it draws nothing, and none
+// panics, whatever the sizes (the check does not form width*height*4, which
+// wraps a 32-bit int).
 func NewPixelPainter(buf []byte, width, height int) *PixelPainter {
 	return &PixelPainter{Buf: buf, Width: width, Height: height}
 }
@@ -124,7 +126,7 @@ func (p *PixelPainter) order(c RGBA) (b0, b1, b2 uint8) {
 // the rest of the rectangle is that row copied. A translucent fill still
 // composites pixel by pixel, because its result depends on what was underneath.
 func (p *PixelPainter) FillRect(r Rect, c RGBA) {
-	if r.W <= 0 || r.H <= 0 || c.A == 0 {
+	if r.W <= 0 || r.H <= 0 || c.A == 0 || !p.usable() {
 		return
 	}
 	r = shiftRect(p.off, r)
@@ -141,11 +143,6 @@ func (p *PixelPainter) FillRect(r Rect, c RGBA) {
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		dstRow := y * p.Width * 4
 		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4
-		// A caller may hand over a Buf shorter than Width*Height*4, exactly as
-		// PutPixel tolerates; a row that does not fit is skipped, not fatal.
-		if hi > len(p.Buf) {
-			continue
-		}
 
 		if c.A != 0xFF {
 			for off := lo; off < hi; off += 4 {
@@ -208,9 +205,17 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	p.off, p.far = off, far
 }
 
+// usable reports whether Width, Height and Buf agree: Width and Height are not
+// negative and Buf holds Width*Height pixels. A painter that fails it draws
+// nothing, and every primitive asks once, before it forms an index.
+func (p *PixelPainter) usable() bool { return areaFits(len(p.Buf)/4, p.Width, p.Height) }
+
 // visible is the part of r this painter can write, in the caller's coordinates:
-// see [visibleRect].
+// see [visibleRect]. It is the zero Rect for an inconsistent painter.
 func (p *PixelPainter) visible(r Rect) Rect {
+	if !p.usable() {
+		return Rect{}
+	}
 	return visibleRect(p.off, p.clip, p.Width, p.Height, r)
 }
 
@@ -257,16 +262,13 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	} else {
 		x, y = shiftPoint(p.off, x, y)
 	}
-	if x < 0 || y < 0 || x >= p.Width || y >= p.Height {
+	if x < 0 || y < 0 || x >= p.Width || y >= p.Height || !p.usable() {
 		return
 	}
 	if !clipAllows(p.clip, x, y) {
 		return
 	}
 	off := (y*p.Width + x) * 4
-	if off < 0 || off+3 >= len(p.Buf) {
-		return
-	}
 	p.blendInto(off, c)
 }
 

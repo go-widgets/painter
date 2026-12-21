@@ -31,7 +31,7 @@ type MaskPainter interface {
 // Where it may write is decided once, like every other primitive here, so the
 // per-pixel work is a coverage lookup and a blend and nothing else.
 func (p *PixelPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
-	if dst.W <= 0 || dst.H <= 0 || stride <= 0 || ink.A == 0 {
+	if dst.W <= 0 || dst.H <= 0 || stride <= 0 || ink.A == 0 || !p.usable() {
 		return
 	}
 	dst = shiftRect(p.off, dst)
@@ -58,9 +58,6 @@ func (p *PixelPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
 	for y := eff.Y; y < eff.Y+eff.H && y <= lastRow; y++ {
 		dstRow := y * p.Width * 4
 		maskRow := (y - dst.Y) * stride
-		if dstRow+(eff.X+eff.W)*4 > len(p.Buf) {
-			continue
-		}
 		for x := eff.X; x < eff.X+eff.W; x++ {
 			cov := mask[maskRow+(x-dst.X)]
 			if cov == 0 {

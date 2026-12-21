@@ -6,9 +6,14 @@ package painter
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 )
+
+// errInconsistent is what WriteANSI returns for a grid whose W, H and Cells
+// disagree.
+var errInconsistent = errors.New("painter: grid size does not match its cells")
 
 // Cell is one terminal cell — a rune plus a foreground and background
 // colour. Painters serialize cell grids into ANSI escape sequences at
@@ -70,7 +75,8 @@ func (p *CellPainter) PopTranslate() {
 
 // NewCellPainter builds a fresh painter over an allocated grid. The
 // grid is initialized to space + black on black — the widget draws
-// its own background.
+// its own background. A CellPainter whose W, H and Cells disagree (a negative
+// size, or fewer than W*H cells) draws nothing and WriteANSI returns an error.
 func NewCellPainter(w, h int) *CellPainter {
 	cells := make([]Cell, w*h)
 	for i := range cells {
@@ -86,6 +92,9 @@ func (p *CellPainter) FillRect(r Rect, c RGBA) {
 	// Where the fill may write is one rectangle, decided before the first cell:
 	// the grid and the clip bound the loops, so a fill with a huge or negative
 	// size neither runs for ever nor wraps.
+	if !p.usable() {
+		return
+	}
 	eff := intersect(shiftRect(p.off, r), Rect{W: p.W, H: p.H})
 	if n := len(p.clip); n > 0 {
 		eff = intersect(eff, p.clip[n-1])
@@ -100,7 +109,7 @@ func (p *CellPainter) FillRect(r Rect, c RGBA) {
 // StrokeRect draws a 1-cell-wide box using Unicode box-draw runes.
 // lineW is ignored — a terminal cell is atomic.
 func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
-	if r.W <= 0 || r.H <= 0 {
+	if r.W <= 0 || r.H <= 0 || !p.usable() {
 		return
 	}
 	// Walked in SURFACE coordinates, as PixelPainter.StrokeRect does: r moved by
@@ -139,6 +148,9 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 // visible is the part of r this painter can write, in the caller's coordinates:
 // see [visibleRect].
 func (p *CellPainter) visible(r Rect) Rect {
+	if !p.usable() {
+		return Rect{}
+	}
 	return visibleRect(p.off, p.clip, p.W, p.H, r)
 }
 
@@ -158,13 +170,24 @@ func (p *CellPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 // PutPixel paints a single cell as a filled block character. Useful
 // for pixel-precise widgets that want to render "dots" on a terminal.
 func (p *CellPainter) PutPixel(x, y int, c RGBA) {
+	if !p.usable() {
+		return
+	}
 	p.setFg(x, y, '█', c)
 }
+
+// usable reports whether W, H and Cells agree: both sizes non-negative and
+// W*H cells held. A painter that fails this draws nothing; the product is
+// never formed in an int, which wraps on 32 bits.
+func (p *CellPainter) usable() bool { return areaFits(len(p.Cells), p.W, p.H) }
 
 // Text writes s as-is starting at (x, y) — one rune per cell. UTF-8
 // wide characters are not policed at this prototype stage; a produc-
 // tion CellPainter would use golang.org/x/text/width.
 func (p *CellPainter) Text(x, y int, s string, ink RGBA) {
+	if !p.usable() {
+		return
+	}
 	i := 0
 	for _, r := range s {
 		p.setFg(x+i, y, r, ink)
@@ -201,6 +224,9 @@ func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
 // so rows 1..N would be written to wrapped positions and the frame
 // would end up blank except for the last row.
 func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
+	if !p.usable() {
+		return 0, errInconsistent
+	}
 	var buf bytes.Buffer
 	for y := 0; y < p.H; y++ {
 		fmt.Fprintf(&buf, "\x1b[%d;1H", y+1)
