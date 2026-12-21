@@ -24,10 +24,7 @@ func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 	if n := len(clip); n > 0 {
 		v = intersect(v, clip[n-1])
 	}
-	if v.W <= 0 || v.H <= 0 {
-		return Rect{}
-	}
-	o := currentOffset(off)
+	o := currentOffset(off) // an empty v is empty again below: its right edge is not past its left
 	x0, x1 := satSub(v.X, o.dx), satSub(satAdd(v.X, v.W), o.dx)
 	y0, y1 := satSub(v.Y, o.dy), satSub(satAdd(v.Y, v.H), o.dy)
 	if x1 <= x0 || y1 <= y0 {

@@ -64,9 +64,6 @@ func clipBounds(clip []Rect, off []offset) (Rect, bool) {
 		return Rect{}, false
 	}
 	r := clip[len(clip)-1]
-	if r == (Rect{}) {
-		return Rect{}, true
-	}
 	o := currentOffset(off)
 	x0, x1 := satSub(r.X, o.dx), satSub(satAdd(r.X, r.W), o.dx)
 	y0, y1 := satSub(r.Y, o.dy), satSub(satAdd(r.Y, r.H), o.dy)
