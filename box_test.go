@@ -272,7 +272,7 @@ func TestBoxRepeatedRowIgnoresAnEarlierPicture(t *testing.T) {
 func TestBoxDownscaleDrawsNothingOnAShortBuf(t *testing.T) {
 	p := newPix(8, 8)
 	p.Buf = p.Buf[:8*4*3] // three rows of eight
-	p.DrawImage(Rect{W: 8, H: 8}, checker(16, 16), 16, 16)
+	calm(t, "box downscale", func() { p.DrawImage(Rect{W: 8, H: 8}, checker(16, 16), 16, 16) })
 	for i, b := range p.Buf {
 		if b != 0 {
 			t.Fatalf("byte %d = %d on an inconsistent painter", i, b)

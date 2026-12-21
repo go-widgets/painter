@@ -90,13 +90,13 @@ func TestFillRectMatchesTheLoopItReplaced(t *testing.T) {
 // nothing, on the opaque and the translucent path alike.
 func TestFillRectShortBuffer(t *testing.T) {
 	p := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
-	p.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 255})
+	calm(t, "FillRect opaque", func() { p.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 255}) })
 	if p.Buf[3] != 0 {
 		t.Error("an inconsistent painter was filled")
 	}
 
 	q := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
-	q.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 128})
+	calm(t, "FillRect blended", func() { q.FillRect(Rect{X: 0, Y: 0, W: 4, H: 4}, RGBA{R: 1, G: 2, B: 3, A: 128}) })
 	if q.Buf[3] != 0 {
 		t.Error("an inconsistent painter was blended")
 	}

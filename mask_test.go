@@ -199,7 +199,7 @@ func TestDrawMaskShortBuffer(t *testing.T) {
 	for i := range m {
 		m[i] = 255
 	}
-	p.DrawMask(Rect{X: 0, Y: 0, W: 4, H: 4}, m, 4, RGBA{R: 1, G: 2, B: 3, A: 255})
+	calm(t, "DrawMask", func() { p.DrawMask(Rect{X: 0, Y: 0, W: 4, H: 4}, m, 4, RGBA{R: 1, G: 2, B: 3, A: 255}) })
 	if p.Buf[3] != 0 {
 		t.Error("an inconsistent painter was painted")
 	}

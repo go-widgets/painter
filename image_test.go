@@ -257,7 +257,7 @@ func TestDrawImageShortBuffer(t *testing.T) {
 
 	// Row copy: the last rows fall outside the truncated buffer.
 	short := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
-	short.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4)
+	calm(t, "DrawImage row copy", func() { short.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4) })
 	if short.Buf[3] != 0 {
 		t.Error("an inconsistent painter was painted")
 	}
@@ -265,7 +265,7 @@ func TestDrawImageShortBuffer(t *testing.T) {
 	// Per-pixel: a clip forces the slow path over the same short buffer.
 	short2 := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	short2.PushClip(Rect{X: 0, Y: 0, W: 4, H: 4})
-	short2.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4)
+	calm(t, "DrawImage clipped", func() { short2.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4) })
 	short2.PopClip()
 	if short2.Buf[3] != 0 {
 		t.Error("an inconsistent painter was painted on the clipped path")
