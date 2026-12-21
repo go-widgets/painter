@@ -47,16 +47,19 @@ var pixelPrimitives = []struct {
 	{"Text", func(p *PixelPainter) { p.Text(0, 0, "I", RGBA{R: 1, A: 255}) }},
 }
 
-// calm runs f and reports a panic as a failed assertion (not a crashed suite),
-// so a guard that is missing fails by name.
+// calm runs f and reports a crash as a failed assertion (not a crashed suite),
+// so a guard that is missing fails by name: an inconsistent painter must be
+// refused, not indexed.
 func calm(t *testing.T, what string, f func()) {
 	t.Helper()
+	crashed := true
 	defer func() {
-		if r := recover(); r != nil {
-			t.Errorf("%s: panicked: %v", what, r)
+		if r := recover(); crashed {
+			t.Errorf("FAIL %s: the call was not refused and indexed out of bounds: %v", what, r)
 		}
 	}()
 	f()
+	crashed = false
 }
 
 // areaFits holds exactly when 0 <= w, 0 <= h and w*h <= n, however large the
