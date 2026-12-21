@@ -47,6 +47,56 @@ var pixelPrimitives = []struct {
 	{"Text", func(p *PixelPainter) { p.Text(0, 0, "I", RGBA{R: 1, A: 255}) }},
 }
 
+// calm runs f and reports a panic as a failed assertion (not a crashed suite),
+// so a guard that is missing fails by name.
+func calm(t *testing.T, what string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s: panicked: %v", what, r)
+		}
+	}()
+	f()
+}
+
+// areaFits holds exactly when 0 <= w, 0 <= h and w*h <= n, however large the
+// operands (the product is never formed in an int).
+func TestAreaFits(t *testing.T) {
+	for _, tc := range []struct {
+		n, w, h int
+		want    bool
+	}{
+		{0, 0, 0, true}, {0, 0, 5, true}, {0, 5, 0, true},
+		{6, 2, 3, true}, {5, 2, 3, false}, {7, 2, 3, true},
+		{100, -1, 0, false}, {100, 0, -1, false}, {100, -1, -1, false},
+		{100, -2, -3, false}, {math.MaxInt, math.MaxInt, 1, true},
+		{math.MaxInt - 1, math.MaxInt, 1, false},
+		{math.MaxInt, math.MaxInt, 2, false}, {math.MaxInt, math.MaxInt, math.MaxInt, false},
+		{4, 1 << 16, 1 << 16, false}, {4, 65536 * 2, 65536 * 2, false},
+	} {
+		if got := areaFits(tc.n, tc.w, tc.h); got != tc.want {
+			t.Errorf("areaFits(%d, %d, %d) = %v, want %v", tc.n, tc.w, tc.h, got, tc.want)
+		}
+	}
+}
+
+// visible is empty for an inconsistent painter and not for a consistent one.
+func TestVisibleOfAnInconsistentPainterIsEmpty(t *testing.T) {
+	r := Rect{W: 8, H: 4}
+	if v := NewPixelPainter(make([]byte, 8*4*4), 8, 4).visible(r); v != r {
+		t.Errorf("pixel visible = %v, want %v", v, r)
+	}
+	if v := (&PixelPainter{Buf: make([]byte, 4), Width: 8, Height: 4}).visible(r); v != (Rect{}) {
+		t.Errorf("pixel visible on a short buffer = %v, want empty", v)
+	}
+	if v := NewCellPainter(8, 4).visible(r); v != r {
+		t.Errorf("cell visible = %v, want %v", v, r)
+	}
+	if v := (&CellPainter{W: 8, H: 4, Cells: make([]Cell, 3)}).visible(r); v != (Rect{}) {
+		t.Errorf("cell visible on a short grid = %v, want empty", v)
+	}
+}
+
 // A painter whose Width, Height and Buf disagree draws nothing and does not
 // panic, whatever the primitive: the check is made once per call, before any
 // product of the two sizes is formed.
@@ -61,14 +111,14 @@ func TestInconsistentPixelPainterDrawsNothing(t *testing.T) {
 			}
 			// One pixel short: not even the rows that would fit are written.
 			short := make([]byte, 8*4*4-4)
-			pr.draw(NewPixelPainter(short, 8, 4))
+			calm(t, "one pixel short", func() { pr.draw(NewPixelPainter(short, 8, 4)) })
 			if n := painted(short); n != 0 {
 				t.Errorf("buffer one pixel short: painted %d pixels, want 0", n)
 			}
 			// Sizes whose product wraps a 32-bit int, and negative ones.
 			for _, sz := range wrongSizes {
 				buf := make([]byte, 64)
-				pr.draw(&PixelPainter{Buf: buf, Width: sz[0], Height: sz[1]})
+				calm(t, "wrong size", func() { pr.draw(&PixelPainter{Buf: buf, Width: sz[0], Height: sz[1]}) })
 				if n := painted(buf); n != 0 {
 					t.Errorf("%v: painted %d pixels, want 0", sz, n)
 				}
@@ -118,13 +168,13 @@ func TestInconsistentCellPainterDrawsNothing(t *testing.T) {
 			}
 			short := NewCellPainter(8, 4)
 			short.Cells = short.Cells[:8*4-1]
-			d.draw(short)
+			calm(t, "one cell short", func() { d.draw(short) })
 			if n := touched(short.Cells); n != 0 {
 				t.Errorf("grid one cell short: wrote %d cells, want 0", n)
 			}
 			for _, sz := range wrongSizes {
 				cells := make([]Cell, 4)
-				d.draw(&CellPainter{W: sz[0], H: sz[1], Cells: cells})
+				calm(t, "wrong size", func() { d.draw(&CellPainter{W: sz[0], H: sz[1], Cells: cells}) })
 				if n := touched(cells); n != 0 {
 					t.Errorf("%v: wrote %d cells, want 0", sz, n)
 				}

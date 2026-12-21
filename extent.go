@@ -39,11 +39,8 @@ func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 		if n := len(clip); n > 0 {
 			v = intersect(v, clip[n-1])
 		}
-		x1, y1 := satAdd(v.X, v.W), satAdd(v.Y, v.H)
-		if x1 <= v.X || y1 <= v.Y {
-			return Rect{}
-		}
-		return Rect{X: v.X, Y: v.Y, W: x1 - v.X, H: y1 - v.Y}
+		// intersect returns the zero Rect or a positive one inside the surface.
+		return v
 	}
 	v := intersect(shiftRect(off, r), Rect{W: w, H: h})
 	if n := len(clip); n > 0 {
