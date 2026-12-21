@@ -120,6 +120,34 @@ type boxScratch struct {
 
 var boxPool = sync.Pool{New: func() any { return new(boxScratch) }}
 
+// boxKeep is the largest scratch slice, in elements, that goes back to the pool.
+// The working rows grow with the visible source width (16 to 32 bytes a column),
+// so one reduction of a huge single-row picture would otherwise leave a buffer
+// several times the size of that picture pinned in the pool for the life of the
+// process. A larger slice is dropped for the collector instead; ordinary
+// pictures are far below it and keep reusing theirs.
+const boxKeep = 1 << 18
+
+// boxRelease returns sc to the pool, first dropping every slice above boxKeep.
+func boxRelease(sc *boxScratch) {
+	if cap(sc.xs) > boxKeep {
+		sc.xs = nil
+	}
+	if cap(sc.v32) > boxKeep {
+		sc.v32 = nil
+	}
+	if cap(sc.v64) > boxKeep {
+		sc.v64 = nil
+	}
+	if cap(sc.g32) > boxKeep {
+		sc.g32 = nil
+	}
+	if cap(sc.res) > boxKeep {
+		sc.res = nil
+	}
+	boxPool.Put(sc)
+}
+
 // boxRowSummed is a test seam: called once for every destination row whose
 // source rows are summed (not for a row put again from the previous one).
 // Nil outside tests.
@@ -193,7 +221,7 @@ func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c RGBA)) {
 	ax, ay := newBoxAxis(srcW, dst.W), newBoxAxis(srcH, dst.H)
 	sc := boxPool.Get().(*boxScratch)
-	defer boxPool.Put(sc)
+	defer boxRelease(sc)
 	sc.xs = grow(sc.xs, eff.W)
 	for xi := range sc.xs {
 		sc.xs[xi] = ax.span(eff.X - dst.X + xi)
