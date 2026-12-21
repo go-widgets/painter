@@ -77,10 +77,8 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	}
 	// Only what reaches the visible part is drawn, see StrokeRect. Nothing visible
 	// makes the visible part the zero Rect.
+	// A rectangle that shows nothing leaves no ring (lo > hi) and no arc.
 	v := p.visible(r)
-	if v.W <= 0 || v.H <= 0 {
-		return
-	}
 	lo, hi := ringSpan(r, v, lineW)
 	// Ring i is the outline of r shrunk by i with the radius rad0-i, rad0 being the
 	// radius clamped for r: the clamp of every ring is exactly rad0-i (the sides
@@ -95,9 +93,7 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 		p.strokeRingStraights(shrinkRect(r, i), satSub(rad0, i), c)
 	}
 	p.strokeRingStraights(r, rad0, c)
-	if rad0 <= 0 {
-		return
-	}
+	// A radius not above 0 has no arc: arcRings finds an empty corner box.
 	// The visible rings of a corner arc are NOT those whose straight edges are
 	// visible (the arc of an inner ring crosses the corner box of the outer ones),
 	// they are those whose circle crosses the visible part of the corner box.
