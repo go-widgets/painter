@@ -76,6 +76,15 @@ func (a wide) sub(b wide) wide {
 	return wide{hi: a.hi - b.hi - int(c), lo: lo}
 }
 
+// float is a as the nearest float64: exact below 2^53, rounded beyond, never
+// saturated.
+func (a wide) float() float64 {
+	if (a.hi == 0 && int(a.lo) >= 0) || (a.hi == -1 && int(a.lo) < 0) {
+		return float64(int(a.lo)) // fits an int: no cancellation between the halves
+	}
+	return math.Ldexp(float64(a.hi), bits.UintSize) + float64(a.lo)
+}
+
 // sat is a saturated to the int range.
 func (a wide) sat() int {
 	if (a.hi == 0 && int(a.lo) >= 0) || (a.hi == -1 && int(a.lo) < 0) {

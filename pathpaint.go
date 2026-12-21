@@ -52,7 +52,11 @@ func (p *PixelPainter) shiftPath(pth *Path) *Path {
 	if o.dx == 0 && o.dy == 0 {
 		return pth
 	}
-	dx, dy := float64(o.dx), float64(o.dy)
+	// The whole translation, the residue a saturated push left out included:
+	// a path obeys the same exact rule as a rect, and where float64 cannot
+	// place the result it lands far off the surface, never on the saturated
+	// offset.
+	dx, dy := wideOf(o.dx).add(o.ex).float(), wideOf(o.dy).add(o.ey).float()
 	q := NewPath()
 	pth.Each(func(op vector.PathOp, pts ...[2]float64) {
 		switch op {
