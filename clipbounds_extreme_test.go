@@ -96,7 +96,9 @@ func xtOracle(s xtSurface, useFill bool) error {
 		for sy := 0; sy < xtH; sy++ {
 			for sx := 0; sx < xtW; sx++ {
 				cx, cy, exists := xtCaller(sx, sy, o)
-				if !exists {
+				// The unit at math.MaxInt cannot be inside a rectangle whose X+W
+				// must not overflow, so the report cannot name it.
+				if !exists || cx == math.MaxInt || cy == math.MaxInt {
 					continue
 				}
 				want := !ok || (xtIn(cx, r.X, r.W) && xtIn(cy, r.Y, r.H))
