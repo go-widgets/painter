@@ -115,11 +115,47 @@ func currentOffset(s []offset) offset {
 }
 
 // shiftRect and shiftPoint move a caller's coordinates into surface space.
+//
+// shiftRect is exact: the residue the saturated shift left out is applied in
+// wide arithmetic, so a coordinate pushed beyond the int range by two
+// translations is not pulled back onto the surface.
 func shiftRect(s []offset, r Rect) Rect {
 	o := currentOffset(s)
-	r.X = satAdd(r.X, o.dx)
-	r.Y = satAdd(r.Y, o.dy)
+	r.X = shiftExact(r.X, o.dx, o.ex)
+	r.Y = shiftExact(r.Y, o.dy, o.ey)
 	return r
+}
+
+// shiftExact is v+d+e, saturated once, at the end.
+func shiftExact(v, d int, e wide) int {
+	if e == (wide{}) {
+		return satAdd(v, d)
+	}
+	return wideOf(v).add(wideOf(d)).add(e).sat()
+}
+
+// unshiftExact is v-d-e, saturated once, at the end: v moved back out of the
+// translation d+e into the caller's coordinates.
+func unshiftExact(v, d int, e wide) int {
+	if e == (wide{}) {
+		return satSub(v, d)
+	}
+	return wideOf(v).sub(wideOf(d)).sub(e).sat()
+}
+
+// hasResidue reports whether the translation in force is one saturation cut
+// short, so that [shiftPoint] (which ignores the residue, to stay inlinable in
+// the per-pixel path) is not exact.
+func hasResidue(s []offset) bool {
+	o := currentOffset(s)
+	return o.ex != (wide{}) || o.ey != (wide{})
+}
+
+// shiftPointFar is shiftPoint with the residue applied. A painter whose
+// translation has one calls it instead.
+func shiftPointFar(s []offset, x, y int) (int, int) {
+	o := currentOffset(s)
+	return shiftExact(x, o.dx, o.ex), shiftExact(y, o.dy, o.ey)
 }
 
 func shiftPoint(s []offset, x, y int) (int, int) {

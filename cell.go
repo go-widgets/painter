@@ -39,6 +39,9 @@ type CellPainter struct {
 	// coordinate before it is clipped or written. Managed via
 	// PushTranslate / PopTranslate — see Translator.
 	off []offset
+
+	// far is true while the top translation carries a residue; see PixelPainter.
+	far bool
 }
 
 // PushClip confines subsequent writes to r (intersected with any enclosing
@@ -54,10 +57,16 @@ func (p *CellPainter) ClipBounds() (Rect, bool) { return clipBounds(p.clip, p.of
 
 // PushTranslate shifts subsequent drawing by dx,dy, on top of any enclosing
 // translation. Implements Translator.
-func (p *CellPainter) PushTranslate(dx, dy int) { p.off = pushOffset(p.off, dx, dy) }
+func (p *CellPainter) PushTranslate(dx, dy int) {
+	p.off = pushOffset(p.off, dx, dy)
+	p.far = hasResidue(p.off)
+}
 
 // PopTranslate removes the most recent PushTranslate. Implements Translator.
-func (p *CellPainter) PopTranslate() { p.off = popOffset(p.off) }
+func (p *CellPainter) PopTranslate() {
+	p.off = popOffset(p.off)
+	p.far = hasResidue(p.off)
+}
 
 // NewCellPainter builds a fresh painter over an allocated grid. The
 // grid is initialized to space + black on black — the widget draws
@@ -162,7 +171,11 @@ func (p *CellPainter) Size() (int, int) { return p.W, p.H }
 
 // setFg writes a rune + fg without touching the existing bg.
 func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
-	x, y = shiftPoint(p.off, x, y)
+	if p.far {
+		x, y = shiftPointFar(p.off, x, y)
+	} else {
+		x, y = shiftPoint(p.off, x, y)
+	}
 	if x < 0 || y < 0 || x >= p.W || y >= p.H {
 		return
 	}

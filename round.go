@@ -175,12 +175,18 @@ func arcRings(r Rect, rad0, k int, v Rect) (lo, hi int) {
 	dMin := math.Hypot(dxMin, dyMin)
 	dMax := math.Hypot(dxMax, dyMax)
 	// ring radius ri = rad0 - i lies in (dMin-0.5, dMax+1.5); keep a ring of slack,
-	// proportional to the size for radii beyond what a float holds exactly.
-	slack := 2 + math.Abs(dMax)*0x1p-40
+	// proportional to the size for radii beyond what a float holds exactly, and
+	// capped: the number of rings (and with it the work) must not grow with the
+	// radius. A float cannot place a distance beyond 2^51 to half a pixel anyway.
+	slack := 2 + min(math.Abs(dMax)*0x1p-46, ringSlackCap)
 	riMin := clampF(math.Floor(dMin-0.5-slack), 0, rad0)
 	riMax := clampF(math.Ceil(dMax+1.5+slack), 0, rad0)
 	return rad0 - riMax, rad0 - riMin
 }
+
+// ringSlackCap is the most rings arcRings widens its range by, for the rounding
+// of a huge distance.
+const ringSlackCap = 32
 
 // span is the smallest and the largest |v| for v in [a, b]. Both ends are on
 // one side of zero: the pixels of a corner box lie wholly on one side of the
@@ -200,6 +206,20 @@ func clampF(f float64, lo, hi int) int {
 	}
 	return int(f)
 }
+
+// bandMargin is the margin of a row's band, in pixels, for the rounding of the
+// roots; bandMarginCap caps what is added to it for a huge radius.
+//
+// The cap is what keeps the work of an arc proportional to what is visible
+// whatever the radius. It costs nothing a pixel can show up to a radius of
+// 2^28 (where the rounding of the roots is 8 pixels at worst, on the flat part
+// of the arc); beyond it, and beyond a distance of 2^51 where a float cannot
+// place a pixel to half a pixel anyway, the position of the arc is the one the
+// capped band gives, to within the cap.
+const (
+	bandMargin    = 3
+	bandMarginCap = 8
+)
 
 // arcPixels, when set, is told how many pixels a row of an arc walks (a test
 // seam: the walk is bounded by the arc, not by the size of the corner box).
@@ -221,7 +241,12 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bo
 	ya, yb := clipRun(cn.y0, rad, v.Y, v.Y+v.H)
 	rf := float64(rad)
 	inner, outer := rf-1.5, rf+0.5
-	margin := 3 + rf*0x1p-22
+	// The error of a square root of R²-dy² is at most e/sqrt (e the rounding of
+	// the squares, R²·2^-50): it is the margin the band needs, large only where
+	// the arc is flat. It is capped, so the work of a row never grows with the
+	// radius: see bandMarginCap.
+	errE := rf * rf * 0x1p-50
+	yMargin := bandMargin + min(rf*0x1p-50, bandMarginCap)
 	left := k%2 == 0
 	mid := cn.cx - 0.5
 	// Whether every pixel of the walk is within cornerExact of the centre, checked
@@ -234,12 +259,17 @@ func (p *PixelPainter) strokeRingArc(r Rect, rad, k int, v Rect, c RGBA, band bo
 			dy := float64(y) + 0.5 - cn.cy
 			// Held at 0 against the rounding of two squares of a huge radius; the
 			// per-pixel formula below decides what is painted either way.
+			if math.Abs(dy) > outer+yMargin {
+				continue // the circle does not reach this row
+			}
 			out := math.Max(0, outer*outer-dy*dy)
 			in := 0.0
 			if inner > 0 {
 				in = math.Max(0, inner*inner-dy*dy)
 			}
-			lo, hi := math.Sqrt(in)-margin, math.Sqrt(out)+margin
+			so, si := math.Sqrt(out), math.Sqrt(in)
+			lo := si - bandMargin - min(errE/(si+1), bandMarginCap)
+			hi := so + bandMargin + min(errE/(so+1), bandMarginCap)
 			if lo < 0 {
 				lo = 0
 			}

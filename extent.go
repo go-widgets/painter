@@ -19,14 +19,20 @@ import "math/bits"
 // loop over it visits every unit the primitive can write and no other, however
 // large or far away r is, and the arithmetic cannot wrap: the surface and the
 // clip are small, and moving back out of the translation saturates.
+//
+// Saturation has one visible consequence, at the very end of the int range: the
+// right edge of the result is X+W, which cannot exceed MaxInt, so the unit at
+// coordinate MaxInt itself is never in it (and nor in a Rect, whose own X+W must
+// be representable). A caller that has translated the surface onto the top of
+// the int range does not see that single unit drawn by the rounded primitives.
 func visibleRect(off []offset, clip []Rect, w, h int, r Rect) Rect {
 	v := intersect(shiftRect(off, r), Rect{W: w, H: h})
 	if n := len(clip); n > 0 {
 		v = intersect(v, clip[n-1])
 	}
 	o := currentOffset(off) // an empty v is empty again below: its right edge is not past its left
-	x0, x1 := satSub(v.X, o.dx), satSub(satAdd(v.X, v.W), o.dx)
-	y0, y1 := satSub(v.Y, o.dy), satSub(satAdd(v.Y, v.H), o.dy)
+	x0, x1 := unshiftExact(v.X, o.dx, o.ex), unshiftExact(satAdd(v.X, v.W), o.dx, o.ex)
+	y0, y1 := unshiftExact(v.Y, o.dy, o.ey), unshiftExact(satAdd(v.Y, v.H), o.dy, o.ey)
 	if x1 <= x0 || y1 <= y0 {
 		return Rect{}
 	}

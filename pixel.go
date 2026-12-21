@@ -39,6 +39,10 @@ type PixelPainter struct {
 	// PushTranslate / PopTranslate — see Translator.
 	off []offset
 
+	// far is true while the top translation carries a residue (see offset), so
+	// that PutPixel takes the exact shift. Kept by PushTranslate/PopTranslate.
+	far bool
+
 	// rz is the go-gfx/gfx/vector rasterizer that turns FillPath / StrokePath
 	// outlines into per-pixel coverage. It owns reusable scratch (the coverage
 	// accumulator, a per-stroke-segment temporary, and a scanline crossings
@@ -61,10 +65,16 @@ func (p *PixelPainter) ClipBounds() (Rect, bool) { return clipBounds(p.clip, p.o
 
 // PushTranslate shifts subsequent drawing by dx,dy, on top of any enclosing
 // translation. Implements Translator.
-func (p *PixelPainter) PushTranslate(dx, dy int) { p.off = pushOffset(p.off, dx, dy) }
+func (p *PixelPainter) PushTranslate(dx, dy int) {
+	p.off = pushOffset(p.off, dx, dy)
+	p.far = hasResidue(p.off)
+}
 
 // PopTranslate removes the most recent PushTranslate. Implements Translator.
-func (p *PixelPainter) PopTranslate() { p.off = popOffset(p.off) }
+func (p *PixelPainter) PopTranslate() {
+	p.off = popOffset(p.off)
+	p.far = hasResidue(p.off)
+}
 
 // NewPixelPainter builds a fresh painter over an already-allocated
 // buffer. The buffer must be exactly `4*width*height` bytes; a
@@ -234,7 +244,11 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	// funnels through — FillRect, StrokeRect and the rounded pair all reach
 	// the surface by calling this. Shifting in each public method instead
 	// would apply the offset once per layer of composition.
-	x, y = shiftPoint(p.off, x, y)
+	if p.far {
+		x, y = shiftPointFar(p.off, x, y)
+	} else {
+		x, y = shiftPoint(p.off, x, y)
+	}
 	if x < 0 || y < 0 || x >= p.Width || y >= p.Height {
 		return
 	}

@@ -52,7 +52,7 @@ func TestStrokeRoundRectHugeRectangleIsBounded(t *testing.T) {
 // whole box on a surface that sees one corner's neighbourhood.
 func TestStrokeRoundRectBandHoldsEveryPixelOfLargeRadii(t *testing.T) {
 	c := RGBA{R: 3, G: 90, B: 200, A: 0xFF}
-	for _, rad := range []int{1 << 12, 1 << 20, 1<<24 + 5, 1 << 26} {
+	for _, rad := range []int{1 << 12, 1 << 20, 1<<24 + 5, 1 << 26, 1 << 28} {
 		for _, off := range []int{-10, 0, 1, 7, 15} {
 			// Surface 48x48 placed where the arc of the top-left corner crosses
 			// it (the diagonal of the corner circle passes at about 0.29 rad
