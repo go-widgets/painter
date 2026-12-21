@@ -85,6 +85,10 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
 	back := dst.H - srcH // what rem must reach for the next source row to start
 
+	// The bytes of a source row that the visible columns are drawn from.
+	spanFrom := scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
+	spanTo := (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
+
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		if y > eff.Y {
 			if rem >= back {
@@ -120,7 +124,10 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		// depends on the ground, which differs from row to row.
 		// A BGRA painter takes neither verbatim path: both copy source bytes as
 		// they are, which would leave red and blue exchanged.
-		if !p.swap && rowOpaque(src[srcRow:srcRow+srcW*4]) {
+		// Only the source units the visible columns come from are read: the
+		// others are never copied, and reading them made the cost of a row the
+		// width of the source, however little of it shows.
+		if !p.swap && opaqueSpan(src[srcRow+spanFrom:srcRow+spanTo]) {
 			if dst.W == srcW && eff.X == dst.X && eff.W == dst.W {
 				copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
 			} else {
@@ -231,4 +238,17 @@ func rowOpaque(row []byte) bool {
 		}
 	}
 	return true
+}
+
+// opaqueScan, when set, is told how many bytes of a source row are read to decide
+// whether it is opaque (a test seam: the scan follows the visible columns, not the
+// width of the source).
+var opaqueScan func(n int)
+
+// opaqueSpan is rowOpaque with the seam above.
+func opaqueSpan(span []byte) bool {
+	if opaqueScan != nil {
+		opaqueScan(len(span))
+	}
+	return rowOpaque(span)
 }
