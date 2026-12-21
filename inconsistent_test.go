@@ -187,7 +187,10 @@ func TestInconsistentCellPainterDrawsNothing(t *testing.T) {
 	// WriteANSI reports the inconsistency instead of indexing past the cells.
 	var out bytes.Buffer
 	bad := &CellPainter{W: 32768, H: 32768, Cells: make([]Cell, 4)}
-	if n, err := bad.WriteANSI(&out); err == nil || n != 0 || out.Len() != 0 {
+	var n int
+	var err error
+	calm(t, "WriteANSI", func() { n, err = bad.WriteANSI(&out) })
+	if err == nil || n != 0 || out.Len() != 0 {
 		t.Errorf("WriteANSI on an inconsistent grid = (%d, %v), %d bytes; want an error and no output", n, err, out.Len())
 	}
 	good := NewCellPainter(2, 1)
