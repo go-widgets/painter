@@ -123,12 +123,23 @@ func currentOffset(s []offset) offset {
 	return s[len(s)-1]
 }
 
+// shiftRectWide is a test seam: called each time shiftRect takes the wide
+// arithmetic, which a painter with no translation must never need. Nil outside
+// tests.
+var shiftRectWide func()
+
 // shiftRect and shiftPoint move a caller's coordinates into surface space.
 //
 // shiftRect is exact: the residue the saturated shift left out is applied in
 // wide arithmetic, so a coordinate pushed beyond the int range by two
 // translations is not pulled back onto the surface.
 func shiftRect(s []offset, r Rect) Rect {
+	if len(s) == 0 {
+		return r // no translation: the wide sums below would add zero
+	}
+	if shiftRectWide != nil {
+		shiftRectWide()
+	}
 	o := currentOffset(s)
 	r.X = shiftExact(r.X, o.dx, o.ex)
 	r.Y = shiftExact(r.Y, o.dy, o.ey)

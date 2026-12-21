@@ -266,7 +266,10 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	}
 	// x and y are inside the surface here, so Width and Height are positive and
 	// the sign tests of usable are already paid.
-	if x < 0 || y < 0 || x >= p.Width || y >= p.Height || !areaFitsPos(len(p.Buf)/4, p.Width, p.Height) {
+	// One unsigned compare is both sign and upper bound. A negative Width makes
+	// uint(Width) huge, but then areaFitsPos fails (its product reaches 2^63 or
+	// more, past any buffer) unless Height is 0, where every y is refused.
+	if uint(x) >= uint(p.Width) || uint(y) >= uint(p.Height) || !areaFitsPos(len(p.Buf)/4, p.Width, p.Height) {
 		return
 	}
 	if !clipAllows(p.clip, x, y) {

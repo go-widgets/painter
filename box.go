@@ -245,9 +245,14 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 	// the one before is put again instead of summed again: a picture stretched
 	// on one axis and reduced on the other repeats one source row for many
 	// destination rows, and each sum reads the source's whole visible width.
+	// Only an axis that is not reduced repeats a span; a reduced one never does, so
+	// its rows keep nothing.
+	keep := !ay.down
 	sc.res = grow(sc.res, eff.W)
 	emit := func(y, xi int, r, g, b, a uint64) {
-		sc.res[xi] = RGBA{} // stays so where the alpha rounds to 0: nothing to draw
+		if keep {
+			sc.res[xi] = RGBA{} // stays so where the alpha rounds to 0: nothing to draw
+		}
 		if 2*a < norm {
 			return // alpha rounds to 0: nothing to draw
 		}
@@ -257,7 +262,9 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 			B: boxDiv(b, a),
 			A: uint8((2*a + norm) / (2 * norm)),
 		}
-		sc.res[xi] = c
+		if keep {
+			sc.res[xi] = c
+		}
 		put(y, xi, c)
 	}
 
@@ -273,7 +280,7 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 			}
 			continue
 		}
-		prev, havePrev = vs, true
+		prev, havePrev = vs, keep
 		if boxRowSummed != nil {
 			boxRowSummed()
 		}
