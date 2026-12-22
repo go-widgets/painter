@@ -72,6 +72,15 @@ func TestSmallOpaqueRowsIsTakenOnlyForAWholeIcon(t *testing.T) {
 	if got := scans(Rect{W: 8, H: 8}); got != 4 {
 		t.Errorf("whole icon: %d row scans, want 4", got)
 	}
+	// Scan parity with the generic path: one scan per distinct source row, each
+	// over the whole row (srcW*4 bytes), as rowOpaque does.
+	bytes := 0
+	opaqueScan = func(n int) { bytes += n }
+	NewPixelPainter(make([]byte, 8*8*4), 8, 8).DrawImage(Rect{W: 8, H: 8}, src, 4, 4)
+	opaqueScan = nil
+	if bytes != 4*4*4 {
+		t.Errorf("whole icon: %d bytes scanned, want %d", bytes, 4*4*4)
+	}
 	src[3] = 0x80 // the first row is translucent: the loop gives up and drawImageSmall reads it all again
 	// One scan by the loop, then drawImageSmall: a translucent row is blended, so
 	// the second destination row of it is scanned again (5 scans), 6 in all.
