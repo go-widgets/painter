@@ -130,6 +130,54 @@ func TestDrawImageRefusalOnBothPaths(t *testing.T) {
 	}
 }
 
+// A degenerate size, and a picture wholly outside the surface or its clip, draw
+// nothing and do not fail: the test asserts it, a panic included, so that the
+// guard is held by an assertion and not by what happens after it is gone.
+func TestDrawImageDegenerateAndEmptyAreRefused(t *testing.T) {
+	px := []byte{9, 9, 9, 255, 9, 9, 9, 255, 9, 9, 9, 255, 9, 9, 9, 255}
+	cases := []struct {
+		name string
+		clip bool
+		dst  Rect
+		w, h int
+	}{
+		{"srcW zero", false, Rect{W: 2, H: 2}, 0, 2},
+		{"srcH zero", false, Rect{W: 2, H: 2}, 2, 0},
+		{"srcW negative", false, Rect{W: 2, H: 2}, -2, 2},
+		{"srcH negative", false, Rect{W: 2, H: 2}, 2, -2},
+		{"dst.W zero", false, Rect{W: 0, H: 2}, 2, 2},
+		{"dst.H zero", false, Rect{W: 2, H: 0}, 2, 2},
+		{"dst.W negative", false, Rect{W: -2, H: 2}, 2, 2},
+		{"dst.H negative", false, Rect{W: 2, H: -2}, 2, 2},
+		{"right of the surface", false, Rect{X: 8, W: 2, H: 2}, 2, 2},
+		{"below the surface", false, Rect{Y: 8, W: 2, H: 2}, 2, 2},
+		{"left of the surface", false, Rect{X: -2, W: 2, H: 2}, 2, 2},
+		{"above the surface", false, Rect{Y: -2, W: 2, H: 2}, 2, 2},
+		{"outside the clip", true, Rect{X: 5, Y: 5, W: 2, H: 2}, 2, 2},
+		{"left of the clip", true, Rect{X: 0, Y: 5, W: 2, H: 2}, 2, 2},
+		{"above the clip", true, Rect{X: 5, Y: 0, W: 2, H: 2}, 2, 2},
+	}
+	for _, c := range cases {
+		p := newPix(8, 8)
+		if c.clip {
+			p.PushClip(Rect{X: 3, Y: 3, W: 2, H: 2})
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: panicked: %v", c.name, r)
+				}
+			}()
+			p.DrawImage(c.dst, px, c.w, c.h)
+		}()
+		for i, b := range p.Buf {
+			if b != 0 {
+				t.Fatalf("%s: drew (byte %d)", c.name, i)
+			}
+		}
+	}
+}
+
 func TestScaleStartRangeGate(t *testing.T) {
 	big := 0
 	scaleStartBigHook = func() { big++ }
