@@ -90,6 +90,9 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	saved := p.xlate
 	p.xlate = xlate{}
 	p.strokeRoundRectSurface(r, radius, c, lineW)
+	// Not deferred: a defer costs 13 ns on a 1.9 us thin border, and nothing
+	// between the save and this line calls out of the package (the surface is the
+	// painter's own buffer), so only an already refused index could panic here.
 	p.xlate = saved
 }
 

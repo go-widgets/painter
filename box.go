@@ -66,7 +66,9 @@ func newBoxAxis(srcN, dstN int) boxAxis {
 	if dstN < srcN {
 		g := gcd64(s, d)
 		s, d = s/g, d/g
-		hi, lo := bits.Mul64(uint64(s), uint64(d))
+		// span takes x up to the UNREDUCED dstN, so the bound on x*srcN is the
+		// reduced srcN times the unreduced dstN, not times the reduced one.
+		hi, lo := bits.Mul64(uint64(s), uint64(dstN))
 		huge := hi != 0 || lo>>63 != 0
 		return boxAxis{srcN: s, dstN: d, down: true, huge: huge, slow: huge}
 	}

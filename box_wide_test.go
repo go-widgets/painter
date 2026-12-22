@@ -58,6 +58,32 @@ func TestBoxAxisSpanBeyondInt64(t *testing.T) {
 	}
 }
 
+// TestBoxAxisSpanOfNonCoprimeAxes: span is asked for x up to the UNREDUCED
+// destination size, so the wrap bound is the reduced srcN times that size. An axis
+// whose gcd brings the reduced product under 2^63 still wrapped before.
+func TestBoxAxisSpanOfNonCoprimeAxes(t *testing.T) {
+	one := int64(1)
+	if int64(int(one<<40)) != one<<40 {
+		t.Skip("32-bit int")
+	}
+	for _, c := range [][2]int64{
+		{one<<32 + 2, one << 32},
+		{one << 33, one<<33 - 4},
+		{one<<32 + 6, one<<32 + 2},
+	} {
+		src, dst := int(c[0]), int(c[1])
+		a := newBoxAxis(src, dst)
+		if !a.huge {
+			t.Errorf("%v: not flagged huge", c)
+		}
+		for _, x := range []int{0, 1, dst / 2, dst - 2, dst - 1} {
+			if got, want := a.span(x), spanOracle(a.srcN, a.dstN, x); got != want {
+				t.Errorf("%v: span(%d) = %+v, want %+v", c, x, got, want)
+			}
+		}
+	}
+}
+
 // TestBoxAxisSpanWideAgreesWithNarrow: both paths give the same spans wherever
 // the narrow one is exact, and the flag is set only past int64.
 func TestBoxAxisSpanWideAgreesWithNarrow(t *testing.T) {
