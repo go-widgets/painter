@@ -68,8 +68,11 @@ func newBoxAxis(srcN, dstN int) boxAxis {
 		s, d = s/g, d/g
 		// span takes x up to the UNREDUCED dstN, so the bound on x*srcN is the
 		// reduced srcN times the unreduced dstN, not times the reduced one.
+		// span also adds the reduced d to that product (the ceiling's d-1, and
+		// (i0+1)*d), so the bound is srcN*dstN + d, not srcN*dstN alone.
 		hi, lo := bits.Mul64(uint64(s), uint64(dstN))
-		huge := hi != 0 || lo>>63 != 0
+		lo, carry := bits.Add64(lo, uint64(d), 0)
+		huge := hi != 0 || carry != 0 || lo>>63 != 0
 		return boxAxis{srcN: s, dstN: d, down: true, huge: huge, slow: huge}
 	}
 	return boxAxis{srcN: s, dstN: d, slow: true}
@@ -245,7 +248,8 @@ func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 	boxReduce(dst, eff, src, srcW, srcH, func(y, xi int, c RGBA) {
 		dOff := y*p.Width*4 + (eff.X+xi)*4
 		if c.A == 0xFF && !p.swap {
-			p.Buf[dOff], p.Buf[dOff+1], p.Buf[dOff+2], p.Buf[dOff+3] = c.R, c.G, c.B, 0xFF
+			px := p.Buf[dOff : dOff+4 : dOff+4]
+			px[0], px[1], px[2], px[3] = c.R, c.G, c.B, 0xFF
 		} else {
 			p.blendInto(dOff, c)
 		}
@@ -256,21 +260,16 @@ func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 // each result with alpha >= 1 to put as (surface row y, column xi within eff).
 //
 // A picture reduced on the vertical axis never repeats a source row span from one
-// destination row to the next, so it takes boxReduceDown, whose loop carries no
-// row bookkeeping at all (that bookkeeping in one shared loop cost the reduced
-// case about 3 % on a 64 to 16 picture); a stretched vertical axis takes
-// boxReduceStretch, which puts a repeated row again instead of summing it again.
+// destination row to the next, so its loop carries no row bookkeeping at all
+// (that bookkeeping in one shared loop cost the reduced case about 3 % on a 64 to
+// 16 picture); a stretched vertical axis takes boxReduceStretch, which puts a
+// repeated row again instead of summing it again.
 func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c RGBA)) {
 	ax, ay := newBoxAxis(srcW, dst.W), newBoxAxis(srcH, dst.H)
-	if ay.down {
-		boxReduceDown(ax, ay, dst, eff, src, srcW, srcH, put)
+	if !ay.down {
+		boxReduceStretch(ax, ay, dst, eff, src, srcW, srcH, put)
 		return
 	}
-	boxReduceStretch(ax, ay, dst, eff, src, srcW, srcH, put)
-}
-
-// boxReduceDown is boxReduce for a vertical axis that is reduced.
-func boxReduceDown(ax, ay boxAxis, dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c RGBA)) {
 	sc := boxPool.Get().(*boxScratch)
 	defer boxRelease(sc)
 	sc.xs = grow(sc.xs, eff.W)

@@ -105,9 +105,11 @@ func scaleStart(i, n, d int) (q, rem int) {
 }
 
 // pixelsFit reports whether a w x h RGBA image fits in n bytes: w*h*4 <= n
-// without forming the product, which wraps for w near half the int range.
+// without forming a product that wraps, which it does for w near half the int
+// range. The callers have checked w, h > 0. One widening multiply, not the two
+// divisions the quotient form needs: it runs on every picture drawn.
 func pixelsFit(n, w, h int) bool {
-	return w <= n/4/h
+	return areaFitsPos(n/4, w, h)
 }
 
 // areaFits reports whether a w x h surface fits in n units: w, h >= 0 and

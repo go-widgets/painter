@@ -110,10 +110,11 @@ func TestBoxAxisHugeFlagThreshold(t *testing.T) {
 	if int64(int(one<<40)) != one<<40 {
 		t.Skip("32-bit int")
 	}
-	// (2^42 - 1) * 2^21 = 2^63 - 2^21 fits; (2^42 + 1) * (2^21 + 1) does not.
-	// Both are pairs the gcd leaves alone (an odd number and a power of two, or
-	// two odd numbers whose difference of products is 2).
-	fits := newBoxAxis(int(one<<42-1), int(one<<21))
+	// span adds the reduced dstN to the product, so the bound is srcN*dstN + dstN:
+	// (2^42 - 3) * 2^21 + 2^21 = 2^63 - 2^22 fits; (2^42 + 1) * (2^21 + 1) does
+	// not. Both are pairs the gcd leaves alone (an odd number and a power of two,
+	// or two odd numbers whose difference of products is 2).
+	fits := newBoxAxis(int(one<<42-3), int(one<<21))
 	if fits.huge {
 		t.Errorf("(2^42-1)*2^21 < 2^63 flagged huge")
 	}
