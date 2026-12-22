@@ -5,6 +5,7 @@
 package painter
 
 import (
+	"math/bits"
 	"sync"
 
 	"github.com/go-simd/boxfilter"
@@ -56,13 +57,16 @@ const boxMaxWeight = 66051
 type boxAxis struct {
 	srcN, dstN int64 // reduced by their gcd
 	down       bool
+	huge       bool // srcN*dstN does not fit int64: span works in 128 bits
 }
 
 func newBoxAxis(srcN, dstN int) boxAxis {
 	s, d := int64(srcN), int64(dstN)
 	if dstN < srcN {
 		g := gcd64(s, d)
-		return boxAxis{srcN: s / g, dstN: d / g, down: true}
+		s, d = s/g, d/g
+		hi, lo := bits.Mul64(uint64(s), uint64(d))
+		return boxAxis{srcN: s, dstN: d, down: true, huge: hi != 0 || lo>>63 != 0}
 	}
 	return boxAxis{srcN: s, dstN: d}
 }
@@ -98,6 +102,9 @@ func (a boxAxis) span(x int) boxSpan {
 		i := scaleIdx(x, int(a.srcN), int(a.dstN))
 		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
 	}
+	if a.huge {
+		return a.spanWide(x)
+	}
 	lo, hi := int64(x)*a.srcN, int64(x+1)*a.srcN
 	i0 := int(lo / a.dstN)
 	i1 := int((hi + a.dstN - 1) / a.dstN)
@@ -105,6 +112,28 @@ func (a boxAxis) span(x int) boxSpan {
 	s.w0 = uint64(min(hi, int64(i0+1)*a.dstN) - lo)
 	if i1-i0 > 1 {
 		s.w1 = uint64(hi - max(lo, int64(i1-1)*a.dstN))
+	}
+	return s
+}
+
+// spanWide is span for an axis whose srcN*dstN reaches 2^63, where x*srcN wraps
+// an int64. x is below dstN, so x*srcN < srcN*dstN and its quotient by dstN is
+// below srcN: Div64 cannot overflow. r is x*srcN mod dstN, the offset of the
+// span inside its first source pixel, and r+srcN fits a uint64 because both
+// are below 2^63.
+func (a boxAxis) spanWide(x int) boxSpan {
+	src, dst := uint64(a.srcN), uint64(a.dstN)
+	hi, lo := bits.Mul64(uint64(x), src)
+	q, r := bits.Div64(hi, lo, dst)
+	end := r + src
+	k := end / dst
+	if end%dst != 0 {
+		k++
+	}
+	s := boxSpan{i0: int(q), i1: int(q + k), wm: dst}
+	s.w0 = min(src, dst-r)
+	if k > 1 {
+		s.w1 = end - (k-1)*dst
 	}
 	return s
 }

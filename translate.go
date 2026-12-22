@@ -157,6 +157,46 @@ func unshiftExact(v, d int, e wide) int {
 	return wideOf(v).sub(wideOf(d)).sub(e).sat()
 }
 
+// nearShift bounds the translations the per-pixel fast path takes: |d| <= 2^nearShift
+// on both axes, so that with a surface side below sideLimit a sum x+d that wraps
+// the int range lands at least 2^nearShift away from zero, outside any such
+// surface, exactly where the saturated sum would be.
+const (
+	nearShift = bits.UintSize - 2
+	nearMax   = 1 << nearShift
+	// sideLimit bounds Width and Height for the fast path: with both below it,
+	// (y*Width+x)*4 cannot wrap for x, y inside the surface.
+	sideLimit = 1 << (bits.UintSize/2 - 2)
+)
+
+// xlate is the translation state a painter carries: the stack, and the top of
+// it cached so that the per-pixel path reads two ints and a flag, not the stack.
+type xlate struct {
+	off []offset
+	// dx, dy are the saturated top translation (zero with no translation).
+	dx, dy int
+	// far is true when the top translation is not simple: it carries a residue
+	// (see offset) or exceeds nearMax. PutPixel then takes the exact shift.
+	far bool
+}
+
+func (t *xlate) push(dx, dy int) {
+	t.off = pushOffset(t.off, dx, dy)
+	t.top()
+}
+
+func (t *xlate) pop() {
+	t.off = popOffset(t.off)
+	t.top()
+}
+
+// top refreshes the cached top of the stack.
+func (t *xlate) top() {
+	o := currentOffset(t.off)
+	t.dx, t.dy = o.dx, o.dy
+	t.far = hasResidue(t.off) || o.dx > nearMax || o.dx < -nearMax || o.dy > nearMax || o.dy < -nearMax
+}
+
 // hasResidue reports whether the translation in force is one saturation cut
 // short, so that [shiftPoint] (which ignores the residue, to stay inlinable in
 // the per-pixel path) is not exact.

@@ -27,9 +27,9 @@ func (p *PixelPainter) FillRoundRect(r Rect, radius int, c RGBA) {
 	// caller's coordinates the right edge of a box at the top of the int range is
 	// not representable and its last unit was dropped.
 	r = shiftRect(p.off, r)
-	off, far := p.off, p.far
-	p.off, p.far = nil, false
-	defer func() { p.off, p.far = off, far }()
+	saved := p.xlate
+	p.xlate = xlate{}
+	defer func() { p.xlate = saved }()
 	// Only the visible part is walked: r may be far larger than the surface.
 	v := p.visible(r)
 	e := cornerEdges(r, rad)
@@ -87,10 +87,10 @@ func (p *PixelPainter) StrokeRoundRect(r Rect, radius int, c RGBA, lineW int) {
 	// below (v.X+v.W, ...) cannot wrap there, and the last unit of a box at the top
 	// of the int range is not lost to the caller-coordinate saturation.
 	r = shiftRect(p.off, r)
-	off, far := p.off, p.far
-	p.off, p.far = nil, false
+	saved := p.xlate
+	p.xlate = xlate{}
 	p.strokeRoundRectSurface(r, radius, c, lineW)
-	p.off, p.far = off, far
+	p.xlate = saved
 }
 
 // strokeRoundRectSurface is StrokeRoundRect with r in surface coordinates and no

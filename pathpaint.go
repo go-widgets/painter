@@ -111,10 +111,17 @@ func (p *PixelPainter) composite(cov []float64, ox, oy, w, h int, c RGBA) {
 			y1 = r.Y + r.H
 		}
 	}
+	if x0 >= x1 {
+		return // nothing visible (also keeps the row slice below well formed)
+	}
 	for y := y0; y < y1; y++ {
-		crow := cov[(y-oy)*w : (y-oy)*w+w] // this row's coverage; crow[x-ox] = col x
-		for x := x0; x < x1; x++ {
-			a := crow[x-ox]
+		// This row's coverage over the visible columns: crow[i] = column x0+i. Most
+		// of a stroke's grid is empty, so the scan below is the hot loop: a range
+		// over a re-sliced row has no per-element index arithmetic or bounds check.
+		base := (y-oy)*w - ox
+		crow := cov[base+x0 : base+x1]
+		for i, a := range crow {
+			x := x0 + i
 			if a <= 0 {
 				continue
 			}
