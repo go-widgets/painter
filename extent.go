@@ -100,13 +100,20 @@ func scaleIdx(i, n, d int) int {
 func scaleStart(i, n, d int) (q, rem int) {
 	hi, lo := bits.Mul64(uint64(i), uint64(n))
 	if hi != 0 {
-		// The product needs more than 64 bits: the 128-bit division, which on
-		// some targets is a routine rather than an instruction.
-		quo, r := bits.Div64(hi, lo, uint64(d))
-		return int(quo), int(r)
+		return scaleStartWide(hi, lo, d)
 	}
 	// Every picture of ordinary size: one native division.
 	return int(lo / uint64(d)), int(lo % uint64(d))
+}
+
+// scaleStartWide is scaleStart for a product that needs more than 64 bits: the
+// 128-bit division, which on some targets is a routine rather than an
+// instruction. Out of line so that the common case inlines.
+//
+//go:noinline
+func scaleStartWide(hi, lo uint64, d int) (q, rem int) {
+	quo, r := bits.Div64(hi, lo, uint64(d))
+	return int(quo), int(r)
 }
 
 // pixelsFit reports whether a w x h RGBA image fits in n bytes: w*h*4 <= n

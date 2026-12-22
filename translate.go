@@ -137,6 +137,12 @@ func shiftRect(s []offset, r Rect) Rect {
 	if len(s) == 0 {
 		return r // no translation: the wide sums below would add zero
 	}
+	return shiftRectOut(s, r)
+}
+
+// shiftRectOut is shiftRect under a translation, out of line so that the
+// untranslated case inlines.
+func shiftRectOut(s []offset, r Rect) Rect {
 	if shiftRectWide != nil {
 		shiftRectWide()
 	}

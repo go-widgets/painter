@@ -144,7 +144,10 @@ func normClip(r Rect) Rect {
 // a rectangle with a huge width or an extreme origin is still intersected
 // correctly.
 func intersect(a, b Rect) Rect {
-	if ordinary(a) && ordinary(b) {
+	// ordinary(a) && ordinary(b) as one comparison, which keeps this function
+	// small enough to inline.
+	if uint(a.X+ordinaryLimit)|uint(a.Y+ordinaryLimit)|uint(a.W)|uint(a.H)|
+		uint(b.X+ordinaryLimit)|uint(b.Y+ordinaryLimit)|uint(b.W)|uint(b.H) < 2*ordinaryLimit {
 		// Neither sum below can wrap: plain arithmetic, the same result.
 		x0, y0 := max(a.X, b.X), max(a.Y, b.Y)
 		x1, y1 := min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
@@ -153,6 +156,12 @@ func intersect(a, b Rect) Rect {
 		}
 		return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 	}
+	return intersectWide(a, b)
+}
+
+// intersectWide is intersect's saturating path, kept out of line so that the
+// ordinary one inlines into its callers.
+func intersectWide(a, b Rect) Rect {
 	if intersectSaturated != nil {
 		intersectSaturated()
 	}

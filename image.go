@@ -123,14 +123,96 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	}
 }
 
-// drawImageSmall is drawImageEnlarged for at most colsStack visible columns: the
-// column table is an array of this frame, so the pool is never asked. The array
-// is here, not in DrawImage, so that only a call that uses it pays to clear it.
+// drawImageSmall is drawImageEnlarged for at most colsStack visible columns, on
+// a painter that does not swap channels. There is no column table: a row of at
+// most colsStack pixels is cheaper to build by stepping the source column as it
+// goes (the walk fillCols makes) than to build a table, clear and fill it, and
+// read it back, and the table's fixed cost was most of what a small icon paid.
+// The same loop as drawImageEnlarged, with the opacity scan of the at most
+// colsStack+1 source pixels inlined: every value live across a call is
+// reloaded after it (Go has no callee-saved registers), and for an icon those
+// reloads were the cost.
 func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int) {
-	var buf [colsStack]int
-	cols := buf[:eff.W]
-	fillCols(cols, srcW, dst.W, eff.X-dst.X)
-	p.drawImageEnlarged(dst, eff, src, srcW, srcH, cols)
+	prevRow, prevSY := -1, -1
+	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	back := dst.H - srcH
+	// The first visible column's source pixel and how far into it the column
+	// starts: scaleRowStep walks on from there.
+	qx, remx := scaleStart(eff.X-dst.X, srcW, dst.W)
+	spanFrom, spanTo := 0, srcW*4
+	if eff.X != dst.X || eff.W != dst.W {
+		spanFrom = qx * 4
+		spanTo = (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
+	}
+	effY, endY := eff.Y, eff.Y+eff.H
+	x4, w4 := eff.X*4, eff.W*4
+	width4 := p.Width * 4
+	span := srcW * 4
+	buf := p.Buf
+
+	for y := effY; y < endY; y++ {
+		if y > effY {
+			if rem >= back {
+				rem -= back
+				sy++
+			} else {
+				rem += srcH
+			}
+		}
+		srcRow := sy * span
+		lo := y*width4 + x4
+		d := buf[lo : lo+w4]
+
+		if sy == prevSY && prevRow >= 0 {
+			copy(d, buf[prevRow:prevRow+w4])
+			prevRow = lo
+			continue
+		}
+
+		if scan := opaqueScan; scan != nil {
+			scan(spanTo - spanFrom)
+		}
+		if smallOpaque(src[srcRow+spanFrom : srcRow+spanTo]) {
+			scaleRowStep(d, src[srcRow:srcRow+span], qx, remx, srcW, dst.W-srcW)
+			prevRow, prevSY = lo, sy
+			continue
+		}
+		p.blendImageRow(dst, eff, src, srcW, srcRow, y*width4)
+		prevRow, prevSY = -1, -1
+	}
+}
+
+// scaleRowStep fills d with the source pixels of row, stepping the source
+// column q (with its remainder rem) as fillCols does, one destination pixel at
+// a time, with no table. back is dst.W-srcW and sw is srcW: rem stays below
+// dst.W and q below srcW, so the last step never reads past row.
+//
+//go:noinline
+func scaleRowStep(d, row []byte, q, rem, sw, back int) {
+	for i := 0; i+4 <= len(d); i += 4 {
+		binary.LittleEndian.PutUint32(d[i:], binary.LittleEndian.Uint32(row[q*4:]))
+		// Branchless: the step is taken or not in a pattern a predictor cannot
+		// learn for a short row. t<0 (mask -1) is the "stay" case, rem+sw.
+		t := rem - back
+		mask := t >> 63
+		rem = t + (mask & (back + sw))
+		q += 1 + mask
+	}
+}
+
+// smallOpaque is rowOpaque for the at most colsStack+1 source pixels of a small
+// picture's row, short enough to be inlined: see drawImageSmall.
+func smallOpaque(row []byte) bool {
+	const alphaPair = 0xFF000000FF000000
+	w := uint64(alphaPair)
+	i := 0
+	for ; i+8 <= len(row); i += 8 {
+		w &= binary.LittleEndian.Uint64(row[i:])
+	}
+	if i+4 <= len(row) && row[i+3] != 0xFF {
+		return false
+	}
+	return w&alphaPair == alphaPair
 }
 
 // drawImageSame is drawImageEnlarged for a picture shown at its own width, every
