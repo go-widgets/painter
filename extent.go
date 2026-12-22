@@ -98,6 +98,33 @@ func scaleIdx(i, n, d int) int {
 // next with that remainder and no division, see [DrawImage]. The same proof as
 // scaleIdx's is required (i < d).
 func scaleStart(i, n, d int) (q, rem int) {
+	// One range test for i, n and d (a negative one is a huge unsigned): below
+	// smallDim the product is below 2^28, which fits an int on every target, so
+	// the plain expression is exact and inlines.
+	if uint(i)|uint(n)|uint(d) < smallDim {
+		q = i * n / d
+		return q, i*n - q*d
+	}
+	return scaleStartBig(i, n, d)
+}
+
+// smallDim bounds the dimensions of a picture the plain-arithmetic paths take
+// (Skia's bound too): two of them multiply to less than 2^28, and four times
+// that is below 2^31, so no product formed from them wraps even on a 32-bit int.
+const smallDim = 1 << 14
+
+// scaleStartBigHook is called each time scaleStartBig runs. Nil outside tests.
+var scaleStartBigHook func()
+
+// scaleStartBig is scaleStart for any i, n and d: a 128-bit product when needed.
+// Only speed sends a call here: the plain branch above is exact for what it
+// takes. scaleStartBigHook pins which side a call took.
+//
+//go:noinline
+func scaleStartBig(i, n, d int) (q, rem int) {
+	if scaleStartBigHook != nil {
+		scaleStartBigHook()
+	}
 	hi, lo := bits.Mul64(uint64(i), uint64(n))
 	if hi != 0 {
 		return scaleStartWide(hi, lo, d)

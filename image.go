@@ -74,13 +74,9 @@ type ImagePainter interface {
 // of the painter uses, so translucent images look identical to the per-PutPixel
 // version that came before.
 func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
-	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 || !p.usable() {
+	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 {
 		return
 	}
-	if !pixelsFit(len(src), srcW, srcH) {
-		return
-	}
-	dst = shiftRect(p.off, dst)
 
 	// The surface and the clip are both rectangles, and the top of the clip
 	// stack is already the intersection of every clip in force, so where the
@@ -88,6 +84,55 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	// here is what lets the row paths run under a clip: testing per pixel is
 	// what used to make a clipped blit fall back to the slow loop, and a
 	// clipped blit is what a wallpaper and a scrolled page actually are.
+	//
+	// The checks (usable, pixelsFit, intersect) are hardened against sizes near
+	// the int range, which keeps them out of line and costs a small icon more than
+	// the draw. One range test finds the ordinary case: no translation, every size
+	// under smallDim and every position within +-smallDim, where no product or sum
+	// can wrap on any target, and the same checks are plain expressions here. The
+	// hardened path takes the rest, unchanged. Only speed depends on the test.
+	// It is also kept out of line so that no argument is spilled for a call this
+	// path never makes.
+	var c Rect
+	if n := len(p.clip); n > 0 {
+		c = p.clip[n-1]
+	}
+	if len(p.off) != 0 ||
+		uint(dst.W)|uint(dst.H)|uint(srcW)|uint(srcH)|uint(p.Width)|uint(p.Height)|
+			uint(c.W)|uint(c.H) >= smallDim ||
+		uint(dst.X+smallDim)|uint(dst.Y+smallDim)|uint(c.X+smallDim)|uint(c.Y+smallDim) >= 2*smallDim {
+		p.drawImageHard(dst, src, srcW, srcH)
+		return
+	}
+	// Width and Height are not negative (they passed the test), so usable is this
+	// one comparison; so is pixelsFit, for srcW and srcH above zero.
+	if len(p.Buf)/4 < p.Width*p.Height || len(src)/4 < srcW*srcH {
+		return
+	}
+	x0, y0 := max(dst.X, 0), max(dst.Y, 0)
+	x1, y1 := min(dst.X+dst.W, p.Width), min(dst.Y+dst.H, p.Height)
+	if len(p.clip) > 0 {
+		x0, y0 = max(x0, c.X), max(y0, c.Y)
+		x1, y1 = min(x1, c.X+c.W), min(y1, c.Y+c.H)
+	}
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	p.drawImageRoute(dst, Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, src, srcW, srcH)
+}
+
+// drawImageHard is DrawImage for a translated painter and for sizes or positions
+// near the int range: every check in its hardened, out-of-line form.
+//
+//go:noinline
+func (p *PixelPainter) drawImageHard(dst Rect, src []byte, srcW, srcH int) {
+	if imageWideHook != nil {
+		imageWideHook()
+	}
+	if !p.usable() || !pixelsFit(len(src), srcW, srcH) {
+		return
+	}
+	dst = shiftRect(p.off, dst)
 	eff := intersect(dst, Rect{X: 0, Y: 0, W: p.Width, H: p.Height})
 	if n := len(p.clip); n > 0 {
 		eff = intersect(eff, p.clip[n-1])
@@ -95,7 +140,12 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	if eff.W <= 0 || eff.H <= 0 {
 		return
 	}
+	p.drawImageRoute(dst, eff, src, srcW, srcH)
+}
 
+// drawImageRoute draws src into the part eff of dst (not empty), by the path its
+// shape allows.
+func (p *PixelPainter) drawImageRoute(dst, eff Rect, src []byte, srcW, srcH int) {
 	// A picture shown smaller than it is, on either axis, is averaged (box
 	// filter, premultiplied) rather than sampled: see box.go.
 	if dst.W < srcW || dst.H < srcH {
@@ -127,6 +177,11 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		colsRelease(cs)
 	}
 }
+
+// imageWideHook is called each time DrawImage takes the hardened path, which a
+// picture of ordinary size on an untranslated painter must never need. Nil
+// outside tests.
+var imageWideHook func()
 
 // drawImageSmall is drawImageEnlarged for at most smallCols visible columns, on
 // a painter that does not swap channels. There is no column table: a row of at
