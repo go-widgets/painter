@@ -12,6 +12,12 @@ import "github.com/go-gfx/gfx/vector"
 // buffer + stride mirror the toolkit's current Draw signature; a
 // widget migrated to Painter renders identically to today's toolkit
 // output.
+//
+// A PixelPainter is not safe for concurrent use: its clip and translation
+// stacks and its rasterizer are shared by every call, so one painter is drawn on
+// by one goroutine at a time. DrawImage keeps no state of its own on the painter,
+// so it may run on several goroutines into disjoint regions of one buffer, with
+// no clip or translation being changed meanwhile.
 type PixelPainter struct {
 	// textScale magnifies the built-in bitmap font; 0 and 1 both mean 1:1.
 	textScale int
@@ -29,10 +35,6 @@ type PixelPainter struct {
 	// swap writes BLUE where red goes and red where blue goes. See
 	// [NewPixelPainterBGRA].
 	swap bool
-
-	// cols is the scratch DrawImage builds its source columns in, kept so that
-	// drawing again does not allocate.
-	cols []int
 
 	// clip is the active clip stack; the top rect confines every write. Empty
 	// means the whole surface. Managed via PushClip / PopClip.

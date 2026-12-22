@@ -4,7 +4,15 @@
 
 package painter
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"sync"
+)
+
+// colsPool holds the scratch DrawImage builds its source columns in: per call,
+// not per painter, so that two goroutines drawing into different regions of one
+// painter do not share it.
+var colsPool = sync.Pool{New: func() any { return new([]int) }}
 
 // ImagePainter is an optional Painter capability: it puts a block of RGBA
 // pixels on the surface in one call.
@@ -71,6 +79,24 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		return
 	}
 
+	// The source column of each visible one is the same for every row, so it is
+	// found once, in a scratch that belongs to this call: two goroutines drawing
+	// into different regions of one painter must not share it.
+	var cs *[]int
+	var cols []int
+	if !p.swap && !(dst.W == srcW && eff.X == dst.X && eff.W == dst.W) {
+		cs = colsPool.Get().(*[]int)
+		cols = scaleCols(cs, srcW, dst.W, eff.X-dst.X, eff.W)
+	}
+	p.drawImageEnlarged(&dst, &eff, src, srcW, srcH, cols)
+	if cs != nil {
+		colsPool.Put(cs)
+	}
+}
+
+// drawImageEnlarged draws src, shown at its size or larger, into the part eff of
+// dst; cols is the source column of each visible one (nil when no row needs it).
+func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH int, cols []int) {
 	// An enlarged image draws several destination rows from ONE source row.
 	// Building that row once and copying it to its repeats turns the cost from
 	// the destination's height into the source's -- which is the whole point of
@@ -91,7 +117,6 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	spanFrom := scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
 	spanTo := (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
 
-	var cols []int // the source column of each visible one, built on first use
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		if y > eff.Y {
 			if rem >= back {
@@ -127,9 +152,6 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			if dst.W == srcW && eff.X == dst.X && eff.W == dst.W {
 				copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
 			} else {
-				if cols == nil {
-					cols = p.scaleCols(srcW, dst.W, eff.X-dst.X, eff.W)
-				}
 				scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], cols)
 			}
 			prevRow, prevSY = dstRow, sy
@@ -215,12 +237,13 @@ func scaleRow(dst, src []byte, cols []int) {
 // to dstW, the byte offset in a source row of the pixel it takes. Every row of
 // one image takes the same columns, so they are found once and each row is then
 // a gather, with no division and no chain of steps from one pixel to the next.
-// The slice is the painter's own, reused from one call to the next.
-func (p *PixelPainter) scaleCols(srcW, dstW, x0, w int) []int {
-	if cap(p.cols) < w {
-		p.cols = make([]int, w)
+// The slice is built in *buf, which a call takes from colsPool and gives back, so
+// that two goroutines drawing on one painter never share it.
+func scaleCols(buf *[]int, srcW, dstW, x0, w int) []int {
+	if cap(*buf) < w {
+		*buf = make([]int, w)
 	}
-	cols := p.cols[:w]
+	cols := (*buf)[:w]
 	q, rem := scaleStart(x0, srcW, dstW)
 	back := dstW - srcW
 	for i := range cols {
