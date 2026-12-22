@@ -82,9 +82,15 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	// The source column of each visible one is the same for every row, so it is
 	// found once, in a scratch that belongs to this call: two goroutines drawing
 	// into different regions of one painter must not share it.
+	// A 1:1 blit of whole rows needs no column table and never touches the pool;
+	// it has a loop of its own so that nothing of the scaled path weighs on it.
+	if !p.swap && dst.W == srcW && eff.X == dst.X && eff.W == dst.W {
+		p.drawImageSame(&dst, &eff, src, srcW, srcH)
+		return
+	}
 	var cs *[]int
 	var cols []int
-	if !p.swap && !(dst.W == srcW && eff.X == dst.X && eff.W == dst.W) {
+	if !p.swap {
 		cs = colsPool.Get().(*[]int)
 		cols = scaleCols(cs, srcW, dst.W, eff.X-dst.X, eff.W)
 	}
@@ -94,8 +100,77 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	}
 }
 
+// drawImageSame is drawImageEnlarged for a picture shown at its own width, every
+// column visible, on a painter that does not swap channels: an opaque row is a
+// plain copy, so there is no column table to find.
+func (p *PixelPainter) drawImageSame(dst, eff *Rect, src []byte, srcW, srcH int) {
+	prevRow, prevSY := -1, -1
+	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	back := dst.H - srcH
+	spanTo := srcW * 4
+	// The rectangles are read through pointers, which the compiler reloads after
+	// every call that might write them; the loop wants them in registers.
+	effX, effY, effW := eff.X, eff.Y, eff.W
+	endY := effY + eff.H
+	width4 := p.Width * 4
+
+	for y := effY; y < endY; y++ {
+		if y > effY {
+			if rem >= back {
+				rem -= back
+				sy++
+			} else {
+				rem += srcH
+			}
+		}
+		srcRow := sy * spanTo
+		dstRow := y * width4
+		lo, hi := dstRow+effX*4, dstRow+(effX+effW)*4
+
+		if sy == prevSY && prevRow >= 0 {
+			copy(p.Buf[lo:hi], p.Buf[prevRow+effX*4:prevRow+(effX+effW)*4])
+			prevRow = dstRow
+			continue
+		}
+		if opaqueSpan(src[srcRow : srcRow+spanTo]) {
+			copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
+			prevRow, prevSY = dstRow, sy
+			continue
+		}
+		p.blendImageRow(dst, eff, src, srcW, srcRow, dstRow)
+		prevRow, prevSY = -1, -1
+	}
+}
+
+// blendImageRow draws one destination row pixel by pixel, each through the
+// blend, for a row that cannot be written verbatim.
+func (p *PixelPainter) blendImageRow(dst, eff *Rect, src []byte, srcW, srcRow, dstRow int) {
+	sx, xrem := scaleStart(eff.X-dst.X, srcW, dst.W)
+	xback := dst.W - srcW
+	for x := eff.X; x < eff.X+eff.W; x++ {
+		if x > eff.X {
+			if xrem >= xback {
+				xrem -= xback
+				sx++
+			} else {
+				xrem += srcW
+			}
+		}
+		sOff := srcRow + sx*4
+		dOff := dstRow + x*4
+		if a := src[sOff+3]; a == 0xFF && !p.swap {
+			copy(p.Buf[dOff:dOff+4], src[sOff:sOff+4])
+		} else if a != 0 {
+			p.blendInto(dOff, RGBA{
+				R: src[sOff], G: src[sOff+1], B: src[sOff+2], A: a,
+			})
+		}
+	}
+}
+
 // drawImageEnlarged draws src, shown at its size or larger, into the part eff of
-// dst; cols is the source column of each visible one (nil when no row needs it).
+// dst; cols is the source column of each visible one (nil on a swapping painter,
+// which never takes the verbatim paths).
 func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH int, cols []int) {
 	// An enlarged image draws several destination rows from ONE source row.
 	// Building that row once and copying it to its repeats turns the cost from
@@ -149,36 +224,12 @@ func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH 
 		// others are never copied, and reading them made the cost of a row the
 		// width of the source, however little of it shows.
 		if !p.swap && opaqueSpan(src[srcRow+spanFrom:srcRow+spanTo]) {
-			if dst.W == srcW && eff.X == dst.X && eff.W == dst.W {
-				copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
-			} else {
-				scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], cols)
-			}
+			scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], cols)
 			prevRow, prevSY = dstRow, sy
 			continue
 		}
 
-		sx, xrem := scaleStart(eff.X-dst.X, srcW, dst.W)
-		xback := dst.W - srcW
-		for x := eff.X; x < eff.X+eff.W; x++ {
-			if x > eff.X {
-				if xrem >= xback {
-					xrem -= xback
-					sx++
-				} else {
-					xrem += srcW
-				}
-			}
-			sOff := srcRow + sx*4
-			dOff := dstRow + x*4
-			if a := src[sOff+3]; a == 0xFF && !p.swap {
-				copy(p.Buf[dOff:dOff+4], src[sOff:sOff+4])
-			} else if a != 0 {
-				p.blendInto(dOff, RGBA{
-					R: src[sOff], G: src[sOff+1], B: src[sOff+2], A: a,
-				})
-			}
-		}
+		p.blendImageRow(dst, eff, src, srcW, srcRow, dstRow)
 		prevRow, prevSY = -1, -1
 	}
 }
