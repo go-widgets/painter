@@ -109,6 +109,25 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	if len(p.Buf)/4 < p.Width*p.Height || len(src)/4 < srcW*srcH {
 		return
 	}
+	// An icon drawn whole, inside the surface and the clip, needs no rectangle
+	// work at all: the same test on the raw rectangle (no product or sum can
+	// wrap here) sends it to a leaf that takes scalars, so that this frame keeps
+	// nothing addressed or spilled for it. A translucent row makes the leaf give
+	// up, and the general path below draws it all again: the rows already
+	// written were opaque overwrites.
+	if !p.swap && dst.W >= srcW && dst.H >= srcH &&
+		dst.X >= 0 && dst.Y >= 0 && dst.X+dst.W <= p.Width && dst.Y+dst.H <= p.Height &&
+		(len(p.clip) == 0 || dst.X >= c.X && dst.Y >= c.Y &&
+			dst.X+dst.W <= c.X+c.W && dst.Y+dst.H <= c.Y+c.H) {
+		lo := dst.Y*p.Width*4 + dst.X*4
+		if dst.W == srcW {
+			if dst.H == srcH && blitExact(p, src, lo, srcW, srcH) {
+				return
+			}
+		} else if dst.W <= smallCols && smallOpaqueRows(p, src, lo, dst.W, dst.H, srcW, srcH) {
+			return
+		}
+	}
 	x0, y0 := max(dst.X, 0), max(dst.Y, 0)
 	x1, y1 := min(dst.X+dst.W, p.Width), min(dst.Y+dst.H, p.Height)
 	if len(p.clip) > 0 {
@@ -127,10 +146,6 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			return
 		}
 		if eff.W <= smallCols {
-			if x0 == dst.X && y0 == dst.Y && eff.W == dst.W &&
-				smallOpaqueRows(p, &dst, src, eff.H, srcW, srcH) {
-				return
-			}
 			p.drawImageSmall(&dst, &eff, src, srcW, srcH)
 			return
 		}
