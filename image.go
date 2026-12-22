@@ -127,6 +127,10 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			return
 		}
 		if eff.W <= smallCols {
+			if x0 == dst.X && y0 == dst.Y && eff.W == dst.W &&
+				smallOpaqueRows(p, &dst, src, eff.H, srcW, srcH) {
+				return
+			}
 			p.drawImageSmall(&dst, &eff, src, srcW, srcH)
 			return
 		}
