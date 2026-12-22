@@ -165,7 +165,7 @@ func TestDrawImageDegenerateAndEmptyAreRefused(t *testing.T) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					t.Errorf("%s: panicked: %v", c.name, r)
+					t.Errorf("%s: the call failed instead of refusing: %v", c.name, r)
 				}
 			}()
 			p.DrawImage(c.dst, px, c.w, c.h)
