@@ -12,7 +12,26 @@ import (
 // colsPool holds the scratch DrawImage builds its source columns in: per call,
 // not per painter, so that two goroutines drawing into different regions of one
 // painter do not share it.
-var colsPool = sync.Pool{New: func() any { return new([]int) }}
+var colsPool = sync.Pool{New: newCols}
+
+func newCols() any { return new([]int) }
+
+// colsStack is the widest visible part of a picture whose columns are found in
+// an array on the stack: the pool is for what does not fit there.
+const colsStack = 32
+
+// colsKeep is the largest column table, in elements, that goes back to the pool;
+// see boxKeep. A wider one is dropped for the collector, so that one blit across
+// a huge surface does not pin a buffer of that size for the life of the process.
+const colsKeep = 1 << 18
+
+// colsRelease returns cs to colsPool, first dropping its table when above colsKeep.
+func colsRelease(cs *[]int) {
+	if cap(*cs) > colsKeep {
+		*cs = nil
+	}
+	colsPool.Put(cs)
+}
 
 // ImagePainter is an optional Painter capability: it puts a block of RGBA
 // pixels on the surface in one call.
@@ -88,6 +107,10 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		p.drawImageSame(&dst, &eff, src, srcW, srcH)
 		return
 	}
+	if !p.swap && eff.W <= colsStack {
+		p.drawImageSmall(&dst, &eff, src, srcW, srcH)
+		return
+	}
 	var cs *[]int
 	var cols []int
 	if !p.swap {
@@ -96,8 +119,18 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	}
 	p.drawImageEnlarged(&dst, &eff, src, srcW, srcH, cols)
 	if cs != nil {
-		colsPool.Put(cs)
+		colsRelease(cs)
 	}
+}
+
+// drawImageSmall is drawImageEnlarged for at most colsStack visible columns: the
+// column table is an array of this frame, so the pool is never asked. The array
+// is here, not in DrawImage, so that only a call that uses it pays to clear it.
+func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int) {
+	var buf [colsStack]int
+	cols := buf[:eff.W]
+	fillCols(cols, srcW, dst.W, eff.X-dst.X)
+	p.drawImageEnlarged(dst, eff, src, srcW, srcH, cols)
 }
 
 // drawImageSame is drawImageEnlarged for a picture shown at its own width, every
@@ -189,8 +222,12 @@ func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH 
 	back := dst.H - srcH // what rem must reach for the next source row to start
 
 	// The bytes of a source row that the visible columns are drawn from.
-	spanFrom := scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
-	spanTo := (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
+	// Every column visible is the common case, and then it is the whole row.
+	spanFrom, spanTo := 0, srcW*4
+	if eff.X != dst.X || eff.W != dst.W {
+		spanFrom = scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
+		spanTo = (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
+	}
 
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		if y > eff.Y {
@@ -295,6 +332,12 @@ func scaleCols(buf *[]int, srcW, dstW, x0, w int) []int {
 		*buf = make([]int, w)
 	}
 	cols := (*buf)[:w]
+	fillCols(cols, srcW, dstW, x0)
+	return cols
+}
+
+// fillCols is scaleCols into a slice the caller owns: one entry per column.
+func fillCols(cols []int, srcW, dstW, x0 int) {
 	q, rem := scaleStart(x0, srcW, dstW)
 	back := dstW - srcW
 	for i := range cols {
@@ -308,7 +351,6 @@ func scaleCols(buf *[]int, srcW, dstW, x0, w int) []int {
 		}
 		cols[i] = q * 4
 	}
-	return cols
 }
 
 // rowOpaque reports whether every pixel of an RGBA row is fully opaque, which

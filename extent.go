@@ -88,9 +88,8 @@ func clipRun(a, n, lo, hi int) (from, to int) {
 // units wide. The caller proves i < d, which is what keeps the quotient below
 // 2^64 and so makes the division defined.
 func scaleIdx(i, n, d int) int {
-	hi, lo := bits.Mul64(uint64(i), uint64(n))
-	q, _ := bits.Div64(hi, lo, uint64(d))
-	return int(q)
+	q, _ := scaleStart(i, n, d)
+	return q
 }
 
 // scaleStart is scaleIdx with its remainder: the source unit of destination unit
@@ -100,8 +99,14 @@ func scaleIdx(i, n, d int) int {
 // scaleIdx's is required (i < d).
 func scaleStart(i, n, d int) (q, rem int) {
 	hi, lo := bits.Mul64(uint64(i), uint64(n))
-	quo, r := bits.Div64(hi, lo, uint64(d))
-	return int(quo), int(r)
+	if hi != 0 {
+		// The product needs more than 64 bits: the 128-bit division, which on
+		// some targets is a routine rather than an instruction.
+		quo, r := bits.Div64(hi, lo, uint64(d))
+		return int(quo), int(r)
+	}
+	// Every picture of ordinary size: one native division.
+	return int(lo / uint64(d)), int(lo % uint64(d))
 }
 
 // pixelsFit reports whether a w x h RGBA image fits in n bytes: w*h*4 <= n
