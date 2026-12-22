@@ -141,6 +141,7 @@ func (p *PixelPainter) drawImageSame(dst, eff *Rect, src []byte, srcW, srcH int)
 	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
 	back := dst.H - srcH
 	spanTo := srcW * 4
+	scan := opaqueScan
 	// The rectangles are read through pointers, which the compiler reloads after
 	// every call that might write them; the loop wants them in registers.
 	effX, effY, effW := eff.X, eff.Y, eff.W
@@ -165,7 +166,10 @@ func (p *PixelPainter) drawImageSame(dst, eff *Rect, src []byte, srcW, srcH int)
 			prevRow = dstRow
 			continue
 		}
-		if opaqueSpan(src[srcRow : srcRow+spanTo]) {
+		if scan != nil {
+			scan(spanTo)
+		}
+		if rowOpaque(src[srcRow : srcRow+spanTo]) {
 			copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
 			prevRow, prevSY = dstRow, sy
 			continue
@@ -228,9 +232,18 @@ func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH 
 		spanFrom = scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
 		spanTo = (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
 	}
+	scan := opaqueScan
+	// The rectangles are read through pointers, which the compiler reloads after
+	// every call that might write them; the loop wants them in registers.
+	effX, effY, effW := eff.X, eff.Y, eff.W
+	endY := effY + eff.H
+	width4 := p.Width * 4
+	buf, swap := p.Buf, p.swap
+	x4, w4 := effX*4, effW*4
+	span := srcW * 4
 
-	for y := eff.Y; y < eff.Y+eff.H; y++ {
-		if y > eff.Y {
+	for y := effY; y < endY; y++ {
+		if y > effY {
 			if rem >= back {
 				rem -= back
 				sy++
@@ -238,16 +251,17 @@ func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH 
 				rem += srcH
 			}
 		}
-		srcRow := sy * srcW * 4
-		dstRow := y * p.Width * 4
-		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4
+		srcRow := sy * span
+		dstRow := y * width4
+		lo := dstRow + x4
+		hi := lo + w4
 
 		// A repeat is settled before anything is read from the source. prevSY
 		// only holds a source row that was written whole, so matching it proves
 		// the row is opaque as well as already built -- re-scanning its alphas
 		// would be half the bytes of the blit spent proving what is known.
 		if sy == prevSY && prevRow >= 0 {
-			copy(p.Buf[lo:hi], p.Buf[prevRow+eff.X*4:prevRow+(eff.X+eff.W)*4])
+			copy(buf[lo:hi], buf[prevRow+x4:prevRow+x4+w4])
 			prevRow = dstRow
 			continue
 		}
@@ -260,8 +274,11 @@ func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH 
 		// Only the source units the visible columns come from are read: the
 		// others are never copied, and reading them made the cost of a row the
 		// width of the source, however little of it shows.
-		if !p.swap && opaqueSpan(src[srcRow+spanFrom:srcRow+spanTo]) {
-			scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], cols)
+		if !swap && scan != nil {
+			scan(spanTo - spanFrom)
+		}
+		if !swap && rowOpaque(src[srcRow+spanFrom:srcRow+spanTo]) {
+			scaleRow(buf[lo:hi], src[srcRow:srcRow+span], cols)
 			prevRow, prevSY = dstRow, sy
 			continue
 		}
@@ -316,8 +333,14 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 func scaleRow(dst, src []byte, cols []int) {
 	// One pixel is one 32-bit load and store: copy of a four byte window the
 	// compiler cannot prove is four bytes long calls memmove for every pixel.
-	for i, o := range cols {
-		binary.LittleEndian.PutUint32(dst[i*4:], binary.LittleEndian.Uint32(src[o:]))
+	i := 0
+	for ; i+2 <= len(cols); i += 2 {
+		a := binary.LittleEndian.Uint32(src[cols[i]:])
+		b := binary.LittleEndian.Uint32(src[cols[i+1]:])
+		binary.LittleEndian.PutUint64(dst[i*4:], uint64(a)|uint64(b)<<32)
+	}
+	if i < len(cols) {
+		binary.LittleEndian.PutUint32(dst[i*4:], binary.LittleEndian.Uint32(src[cols[i]:]))
 	}
 }
 
@@ -397,11 +420,3 @@ func rowOpaque(row []byte) bool {
 // whether it is opaque (a test seam: the scan follows the visible columns, not the
 // width of the source).
 var opaqueScan func(n int)
-
-// opaqueSpan is rowOpaque with the seam above.
-func opaqueSpan(span []byte) bool {
-	if opaqueScan != nil {
-		opaqueScan(len(span))
-	}
-	return rowOpaque(span)
-}

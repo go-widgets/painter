@@ -34,6 +34,17 @@ func TestDrawImageReadsOnlyTheVisibleSpanOfASourceRow(t *testing.T) {
 		t.Errorf("scanned %d source bytes for %d rows of %d columns, want at most %d", scanned, h, w, limit)
 	}
 
+	// A picture at its own width, every column visible, reads each row once whole.
+	one := make([]byte, 5*3*4)
+	for i := range one {
+		one[i] = 0xFF
+	}
+	scanned = 0
+	NewPixelPainter(make([]byte, 5*3*4), 5, 3).DrawImage(Rect{W: 5, H: 3}, one, 5, 3)
+	if scanned != 3*5*4 {
+		t.Errorf("same width: scanned %d bytes, want %d", scanned, 3*5*4)
+	}
+
 	// The same with a stretch (several destination columns per source unit) and
 	// a visible span that does not start at the left edge: the first and the last
 	// visible source unit are both inside the scan.
