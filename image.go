@@ -313,7 +313,12 @@ func smallOpaque(row []byte) bool {
 // plain copy, so there is no column table to find.
 func (p *PixelPainter) drawImageSame(dst, eff *Rect, src []byte, srcW, srcH int) {
 	prevRow, prevSY := -1, -1
-	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	// A picture drawn from its own top edge starts at source row 0 with nothing
+	// consumed: scaleStart would divide to find that.
+	sy, rem := 0, 0
+	if eff.Y != dst.Y {
+		sy, rem = scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	}
 	back := dst.H - srcH
 	spanTo := srcW * 4
 	scan := opaqueScan
