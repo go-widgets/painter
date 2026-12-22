@@ -61,6 +61,13 @@ func TestDrawImageReadsOnlyTheVisibleSpanOfASourceRow(t *testing.T) {
 	if scanned == 0 || scanned > 3*2*4 {
 		t.Errorf("stretch: scanned %d bytes", scanned)
 	}
+	// The same on a surface of 6 columns, the path of a few visible columns, which
+	// reads the source units of its span only: 3 rows, 2 units of 4 bytes at most.
+	scanned = 0
+	NewPixelPainter(make([]byte, 6*3*4), 6, 3).DrawImage(dst, src, 40, 1)
+	if scanned == 0 || scanned > 3*2*4 {
+		t.Errorf("stretch, few columns: scanned %d bytes", scanned)
+	}
 	// a translucent unit INSIDE the span still takes the blending path
 	src[(100/100)*4+3] = 0x80 // source unit 1: columns 100..199 of dst, i.e. x 0..99 of the surface
 	st2 := NewPixelPainter(make([]byte, 20*3*4), 20, 3)

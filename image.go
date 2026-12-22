@@ -16,9 +16,14 @@ var colsPool = sync.Pool{New: newCols}
 
 func newCols() any { return new([]int) }
 
-// colsStack is the widest visible part of a picture whose columns are found in
-// an array on the stack: the pool is for what does not fit there.
-const colsStack = 32
+// smallCols is the widest visible part of a picture that is drawn without a
+// column table: the pool is for what is wider. It was set from a measurement of
+// the two paths against each other at visible widths 4 to 32 (BenchmarkCutoff,
+// 3:2 enlargement): stepping the column as the row goes wins at 4 on both
+// machines tried, and up to 12 for a translucent picture, but a table built once
+// and read back is faster from 12 columns for an opaque one (+10% at 12, +50% at
+// 32 for the stepping), and at 8 the two are within a few percent.
+const smallCols = 8
 
 // colsKeep is the largest column table, in elements, that goes back to the pool;
 // see boxKeep. A wider one is dropped for the collector, so that one blit across
@@ -107,7 +112,7 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 		p.drawImageSame(&dst, &eff, src, srcW, srcH)
 		return
 	}
-	if !p.swap && eff.W <= colsStack {
+	if !p.swap && eff.W <= smallCols {
 		p.drawImageSmall(&dst, &eff, src, srcW, srcH)
 		return
 	}
@@ -123,13 +128,13 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	}
 }
 
-// drawImageSmall is drawImageEnlarged for at most colsStack visible columns, on
+// drawImageSmall is drawImageEnlarged for at most smallCols visible columns, on
 // a painter that does not swap channels. There is no column table: a row of at
-// most colsStack pixels is cheaper to build by stepping the source column as it
+// most smallCols pixels is cheaper to build by stepping the source column as it
 // goes (the walk fillCols makes) than to build a table, clear and fill it, and
 // read it back, and the table's fixed cost was most of what a small icon paid.
 // The same loop as drawImageEnlarged, with the opacity scan of the at most
-// colsStack+1 source pixels inlined: every value live across a call is
+// smallCols+1 source pixels inlined: every value live across a call is
 // reloaded after it (Go has no callee-saved registers), and for an icon those
 // reloads were the cost.
 func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int) {
@@ -200,7 +205,7 @@ func scaleRowStep(d, row []byte, q, rem, sw, back int) {
 	}
 }
 
-// smallOpaque is rowOpaque for the at most colsStack+1 source pixels of a small
+// smallOpaque is rowOpaque for the at most smallCols+1 source pixels of a small
 // picture's row, short enough to be inlined: see drawImageSmall.
 func smallOpaque(row []byte) bool {
 	const alphaPair = 0xFF000000FF000000

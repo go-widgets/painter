@@ -20,8 +20,8 @@ func poolMade(f func()) int {
 }
 
 // A picture shown at its own width needs no column table, and one with few
-// visible columns keeps its table on the stack: neither may take a scratch from
-// colsPool. A wide enlargement needs one and must.
+// visible columns (up to smallCols) has no table either: neither may take a
+// scratch from colsPool. A wider enlargement needs one and must.
 func TestDrawImageColumnPoolUse(t *testing.T) {
 	p := newPix(128, 16)
 	img := srcImage(8, 8)
@@ -31,8 +31,13 @@ func TestDrawImageColumnPoolUse(t *testing.T) {
 		want int
 	}{
 		{"1:1", Rect{X: 3, Y: 2, W: 8, H: 8}, 0},
-		{"enlarged, few columns", Rect{X: 0, Y: 0, W: colsStack, H: 16}, 0},
-		{"enlarged, many columns", Rect{X: 0, Y: 0, W: colsStack + 1, H: 16}, 1},
+		// The cutoff is pinned by its value, 8 (see smallCols), not by the
+		// constant: a change of either must show.
+		{"enlarged, 1 column", Rect{X: 0, Y: 0, W: 1, H: 16}, 0},
+		{"enlarged, 8 columns", Rect{X: 0, Y: 0, W: 8, H: 16}, 0},
+		{"enlarged, 9 columns", Rect{X: 0, Y: 0, W: 9, H: 16}, 1},
+		{"enlarged, many columns", Rect{X: 0, Y: 0, W: 64, H: 16}, 1},
+		{"wide, clipped to 8 columns", Rect{X: -20, Y: 0, W: 28, H: 16}, 0},
 	}
 	for _, c := range cases {
 		if got := poolMade(func() { p.DrawImage(c.dst, img, 8, 8) }); got != c.want {
@@ -40,8 +45,8 @@ func TestDrawImageColumnPoolUse(t *testing.T) {
 		}
 	}
 	// A 1:1 blit wider than the stack table still has no table at all.
-	wide := srcImage(colsStack+8, 4)
-	if got := poolMade(func() { p.DrawImage(Rect{X: 0, Y: 0, W: colsStack + 8, H: 4}, wide, colsStack+8, 4) }); got != 0 {
+	wide := srcImage(40, 4)
+	if got := poolMade(func() { p.DrawImage(Rect{X: 0, Y: 0, W: 40, H: 4}, wide, 40, 4) }); got != 0 {
 		t.Errorf("wide 1:1: %d scratch(es) made, want 0", got)
 	}
 }
