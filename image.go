@@ -204,6 +204,10 @@ var imageWideHook func()
 // loop. Nil outside tests.
 var imageRouteHook func()
 
+// imageEnlargedHook is called each time drawImageEnlarged runs; a test counts
+// it to tell the shapes that have a loop of their own from the ones that do not.
+var imageEnlargedHook func()
+
 // drawImageSmall is drawImageEnlarged for at most smallCols visible columns, on
 // a painter that does not swap channels. There is no column table: a row of at
 // most smallCols pixels is cheaper to build by stepping the source column as it
@@ -376,6 +380,9 @@ func (p *PixelPainter) blendImageRow(dst, eff *Rect, src []byte, srcW, srcRow, d
 // dst; cols is the source column of each visible one (nil on a swapping painter,
 // which never takes the verbatim paths).
 func (p *PixelPainter) drawImageEnlarged(dst, eff *Rect, src []byte, srcW, srcH int, cols []int) {
+	if imageEnlargedHook != nil {
+		imageEnlargedHook()
+	}
 	// An enlarged image draws several destination rows from ONE source row.
 	// Building that row once and copying it to its repeats turns the cost from
 	// the destination's height into the source's -- which is the whole point of

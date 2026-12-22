@@ -141,6 +141,39 @@ func TestDrawImageIconShapesSkipTheRoute(t *testing.T) {
 	}
 }
 
+// A translated painter reaches the route through drawImageHard; the same two
+// shapes must still skip the general enlarged loop there, and a shape beside
+// them must not.
+func TestDrawImageHardPathKeepsTheIconShapes(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		dst        Rect
+		srcW, srcH int
+		clip       Rect
+		enlarged   int
+	}{
+		{name: "1:1", dst: Rect{W: 4, H: 4}, srcW: 4, srcH: 4},
+		{name: "1:1 wide", dst: Rect{W: 12, H: 2}, srcW: 12, srcH: 2},
+		{name: "1:1 wide clipped", dst: Rect{W: 12, H: 2}, srcW: 12, srcH: 2, clip: Rect{X: 1, W: 11, H: 2}, enlarged: 1},
+		{name: "4 to 8", dst: Rect{W: 8, H: 8}, srcW: 4, srcH: 4},
+		{name: "4 to 9", dst: Rect{W: 9, H: 8}, srcW: 4, srcH: 4, enlarged: 1},
+	} {
+		p := newPix(16, 16)
+		p.PushTranslate(1, 1)
+		if c.clip != (Rect{}) {
+			p.PushClip(c.clip)
+		}
+		n := 0
+		imageEnlargedHook = func() { n++ }
+		src := make([]byte, c.srcW*c.srcH*4)
+		p.DrawImage(c.dst, src, c.srcW, c.srcH)
+		imageEnlargedHook = nil
+		if n != c.enlarged {
+			t.Errorf("%s: drawImageEnlarged ran %d times, want %d", c.name, n, c.enlarged)
+		}
+	}
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1
