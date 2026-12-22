@@ -177,14 +177,38 @@ func (p *PixelPainter) strokeRingStraights(r Rect, rad int, v Rect, c RGBA) {
 	}
 	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
 	x0, x1 := clipRun(r.X+rad, r.W-2*rad, v.X, v.X+v.W)
-	for x := x0; x < x1; x++ {
-		p.PutPixel(x, r.Y, c)
-		p.PutPixel(x, bottom, c)
-	}
+	p.blendRow(x0, x1, r.Y, v, c)
+	p.blendRow(x0, x1, bottom, v, c)
 	y0, y1 := clipRun(r.Y+rad, r.H-2*rad, v.Y, v.Y+v.H)
+	p.blendCol(y0, y1, r.X, v, c)
+	p.blendCol(y0, y1, right, v, c)
+}
+
+// blendRow paints the pixels [x0, x1) of row y with c. The run is already cut to
+// v, the visible part of the surface (inside it and its clip, and the zero Rect
+// for an unusable painter); only the row is tested here, once, where PutPixel
+// would test every pixel.
+func (p *PixelPainter) blendRow(x0, x1, y int, v Rect, c RGBA) {
+	if y < v.Y || y >= v.Y+v.H {
+		return
+	}
+	off := (y*p.Width + x0) * 4
+	for x := x0; x < x1; x++ {
+		p.blendInto(off, c)
+		off += 4
+	}
+}
+
+// blendCol is blendRow for the pixels [y0, y1) of column x.
+func (p *PixelPainter) blendCol(y0, y1, x int, v Rect, c RGBA) {
+	if x < v.X || x >= v.X+v.W {
+		return
+	}
+	stride := p.Width * 4
+	off := (y0*p.Width + x) * 4
 	for y := y0; y < y1; y++ {
-		p.PutPixel(r.X, y, c)
-		p.PutPixel(right, y, c)
+		p.blendInto(off, c)
+		off += stride
 	}
 }
 

@@ -261,7 +261,8 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	x += p.dx
 	y += p.dy
 	// One unsigned compare is both sign and upper bound; Width and Height are
-	// below sideLimit, so the area below cannot wrap.
+	// below sideLimit, so the area below cannot wrap. A buffer shorter than the
+	// surface draws nothing at all (usable), not only the pixels past its end.
 	if uint(x) >= uint(p.Width) || uint(y) >= uint(p.Height) || uint(p.Width)*uint(p.Height) > uint(len(p.Buf))/4 {
 		return
 	}

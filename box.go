@@ -58,6 +58,7 @@ type boxAxis struct {
 	srcN, dstN int64 // reduced by their gcd
 	down       bool
 	huge       bool // srcN*dstN does not fit int64: span works in 128 bits
+	slow       bool // !down || huge: span takes the general path
 }
 
 func newBoxAxis(srcN, dstN int) boxAxis {
@@ -66,9 +67,10 @@ func newBoxAxis(srcN, dstN int) boxAxis {
 		g := gcd64(s, d)
 		s, d = s/g, d/g
 		hi, lo := bits.Mul64(uint64(s), uint64(d))
-		return boxAxis{srcN: s, dstN: d, down: true, huge: hi != 0 || lo>>63 != 0}
+		huge := hi != 0 || lo>>63 != 0
+		return boxAxis{srcN: s, dstN: d, down: true, huge: huge, slow: huge}
 	}
-	return boxAxis{srcN: s, dstN: d}
+	return boxAxis{srcN: s, dstN: d, slow: true}
 }
 
 func gcd64(a, b int64) int64 {
@@ -96,14 +98,8 @@ type boxSpan struct {
 }
 
 func (a boxAxis) span(x int) boxSpan {
-	if !a.down {
-		// x*srcN is formed in 128 bits: x is below dstN, which on the axis that
-		// is NOT being reduced may be any size the caller named.
-		i := scaleIdx(x, int(a.srcN), int(a.dstN))
-		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
-	}
-	if a.huge {
-		return a.spanWide(x)
+	if a.slow {
+		return a.spanSlow(x)
 	}
 	lo, hi := int64(x)*a.srcN, int64(x+1)*a.srcN
 	i0 := int(lo / a.dstN)
@@ -114,6 +110,18 @@ func (a boxAxis) span(x int) boxSpan {
 		s.w1 = uint64(hi - max(lo, int64(i1-1)*a.dstN))
 	}
 	return s
+}
+
+// spanSlow is span for the axes that are not reduced or whose products need 128
+// bits; the common reduced axis stays free of both tests.
+func (a boxAxis) spanSlow(x int) boxSpan {
+	if !a.down {
+		// x*srcN is formed in 128 bits: x is below dstN, which on the axis that
+		// is NOT being reduced may be any size the caller named.
+		i := scaleIdx(x, int(a.srcN), int(a.dstN))
+		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
+	}
+	return a.spanWide(x)
 }
 
 // spanWide is span for an axis whose srcN*dstN reaches 2^63, where x*srcN wraps
@@ -278,23 +286,25 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 	// its rows keep nothing.
 	keep := !ay.down
 	sc.res = grow(sc.res, eff.W)
-	emit := func(y, xi int, r, g, b, a uint64) {
-		if keep {
-			sc.res[xi] = RGBA{} // stays so where the alpha rounds to 0: nothing to draw
+	// The recording is a wrapper of put, so the reduced axis, which keeps nothing,
+	// pays for none of it in its per-pixel path.
+	raw := put
+	if keep {
+		put = func(y, xi int, c RGBA) {
+			sc.res[xi] = c
+			raw(y, xi, c)
 		}
+	}
+	emit := func(y, xi int, r, g, b, a uint64) {
 		if 2*a < norm {
 			return // alpha rounds to 0: nothing to draw
 		}
-		c := RGBA{
+		put(y, xi, RGBA{
 			R: boxDiv(r, a),
 			G: boxDiv(g, a),
 			B: boxDiv(b, a),
 			A: uint8((2*a + norm) / (2 * norm)),
-		}
-		if keep {
-			sc.res[xi] = c
-		}
-		put(y, xi, c)
+		})
 	}
 
 	var prev boxSpan
@@ -304,12 +314,15 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 		if havePrev && vs == prev {
 			for xi, c := range sc.res {
 				if c.A != 0 {
-					put(y, xi, c)
+					raw(y, xi, c)
 				}
 			}
 			continue
 		}
 		prev, havePrev = vs, keep
+		if keep {
+			clear(sc.res) // stays zero where the alpha rounds to 0: nothing to draw
+		}
 		if boxRowSummed != nil {
 			boxRowSummed()
 		}
