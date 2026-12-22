@@ -159,6 +159,9 @@ func (p *PixelPainter) drawImageHard(dst Rect, src []byte, srcW, srcH int) {
 // drawImageRoute draws src into the part eff of dst (not empty), by the path its
 // shape allows.
 func (p *PixelPainter) drawImageRoute(dst, eff Rect, src []byte, srcW, srcH int) {
+	if imageRouteHook != nil {
+		imageRouteHook()
+	}
 	// A picture shown smaller than it is, on either axis, is averaged (box
 	// filter, premultiplied) rather than sampled: see box.go.
 	if dst.W < srcW || dst.H < srcH {
@@ -195,6 +198,11 @@ func (p *PixelPainter) drawImageRoute(dst, eff Rect, src []byte, srcW, srcH int)
 // picture of ordinary size on an untranslated painter must never need. Nil
 // outside tests.
 var imageWideHook func()
+
+// imageRouteHook is called each time drawImageRoute runs, which is every
+// DrawImage call that DrawImage did not send straight to the 1:1 or the small
+// loop. Nil outside tests.
+var imageRouteHook func()
 
 // drawImageSmall is drawImageEnlarged for at most smallCols visible columns, on
 // a painter that does not swap channels. There is no column table: a row of at

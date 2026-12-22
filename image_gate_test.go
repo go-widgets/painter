@@ -93,6 +93,51 @@ func TestDrawImageTranslatedTakesTheHardenedPath(t *testing.T) {
 	}
 }
 
+// The two icon shapes go from DrawImage to their loops without passing through
+// drawImageRoute, whose dispatch is the same: a counter on drawImageRoute pins
+// the shortcut, since it changes no pixel.
+func TestDrawImageIconShapesSkipTheRoute(t *testing.T) {
+	pic := func(w, h int) []byte {
+		b := make([]byte, w*h*4)
+		for i := range b {
+			b[i] = 0xFF
+		}
+		return b
+	}
+	for _, c := range []struct {
+		name       string
+		dst        Rect
+		srcW, srcH int
+		swap       bool
+		clip       Rect
+		clipped    bool
+		route      int
+	}{
+		{name: "1:1", dst: Rect{W: 4, H: 4}, srcW: 4, srcH: 4},
+		{name: "1:1 shifted", dst: Rect{X: 2, W: 4, H: 4}, srcW: 4, srcH: 4},
+		{name: "1:1 clipped in x", dst: Rect{W: 4, H: 4}, srcW: 4, srcH: 4, clipped: true, clip: Rect{X: 1, W: 2, H: 4}},
+		{name: "enlarged, as wide as the limit", dst: Rect{W: 8, H: 8}, srcW: 4, srcH: 4},
+		{name: "enlarged, one over the limit", dst: Rect{W: 9, H: 8}, srcW: 4, srcH: 4, route: 1},
+		{name: "enlarged in height only", dst: Rect{W: 4, H: 8}, srcW: 4, srcH: 4},
+		{name: "1:1 swapped", dst: Rect{W: 4, H: 4}, srcW: 4, srcH: 4, swap: true, route: 1},
+		{name: "reduced in x", dst: Rect{W: 3, H: 4}, srcW: 4, srcH: 4, route: 1},
+		{name: "reduced in y", dst: Rect{W: 4, H: 3}, srcW: 4, srcH: 4, route: 1},
+	} {
+		p := newPix(16, 16)
+		p.swap = c.swap
+		if c.clipped {
+			p.clip = []Rect{c.clip}
+		}
+		routed := 0
+		imageRouteHook = func() { routed++ }
+		p.DrawImage(c.dst, pic(c.srcW, c.srcH), c.srcW, c.srcH)
+		imageRouteHook = nil
+		if routed != c.route {
+			t.Errorf("%s: drawImageRoute ran %d times, want %d", c.name, routed, c.route)
+		}
+	}
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1
