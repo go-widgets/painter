@@ -68,7 +68,14 @@ func TestDrawImageRangeGate(t *testing.T) {
 		}
 		wide := 0
 		imageWideHook = func() { wide++ }
-		p.DrawImage(c.dst, pic(c.srcW, c.srcH), c.srcW, c.srcH)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: the call failed instead of refusing: %v", c.name, r)
+				}
+			}()
+			p.DrawImage(c.dst, pic(c.srcW, c.srcH), c.srcW, c.srcH)
+		}()
 		imageWideHook = nil
 		if want := b2i(c.wide); wide != want {
 			t.Errorf("%s: hardened path taken %d times, want %d", c.name, wide, want)

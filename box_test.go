@@ -298,7 +298,7 @@ func FuzzDrawImageBox(f *testing.F) {
 		before := append([]byte(nil), p.Buf...)
 		clip := Rect{X: 5, Y: 5, W: int(cw) % 30, H: int(ch) % 30}
 		p.PushClip(clip)
-		p.DrawImage(Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, src, w, h)
+		calm(t, "fuzz draw", func() { p.DrawImage(Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, src, w, h) })
 		p.PopClip()
 		for y := 0; y < sz; y++ {
 			for x := 0; x < sz; x++ {
@@ -310,7 +310,7 @@ func FuzzDrawImageBox(f *testing.F) {
 			}
 		}
 		// A short source is ignored, never read past.
-		p.DrawImage(Rect{W: int(dw), H: int(dh)}, src[:len(src)/2], w, h)
+		calm(t, "fuzz short source", func() { p.DrawImage(Rect{W: int(dw), H: int(dh)}, src[:len(src)/2], w, h) })
 	})
 }
 
