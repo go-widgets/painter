@@ -118,7 +118,20 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	if x1 <= x0 || y1 <= y0 {
 		return
 	}
-	p.drawImageRoute(dst, Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, src, srcW, srcH)
+	eff := Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	// The two shapes an icon takes go straight to their loops, with the same
+	// conditions drawImageRoute tests; everything else goes through it.
+	if !p.swap && dst.W >= srcW && dst.H >= srcH {
+		if dst.W == srcW && x0 == dst.X && eff.W == dst.W {
+			p.drawImageSame(&dst, &eff, src, srcW, srcH)
+			return
+		}
+		if eff.W <= smallCols {
+			p.drawImageSmall(&dst, &eff, src, srcW, srcH)
+			return
+		}
+	}
+	p.drawImageRoute(dst, eff, src, srcW, srcH)
 }
 
 // drawImageHard is DrawImage for a translated painter and for sizes or positions
@@ -194,11 +207,19 @@ var imageWideHook func()
 // reloads were the cost.
 func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int) {
 	prevRow, prevSY := -1, -1
-	sy, rem := scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	// A picture drawn from its own top and left edge starts at source unit 0
+	// with nothing consumed: scaleStart would divide to find that.
+	sy, rem := 0, 0
+	if eff.Y != dst.Y {
+		sy, rem = scaleStart(eff.Y-dst.Y, srcH, dst.H)
+	}
 	back := dst.H - srcH
 	// The first visible column's source pixel and how far into it the column
-	// starts: scaleRowStep walks on from there.
-	qx, remx := scaleStart(eff.X-dst.X, srcW, dst.W)
+	// starts: the row loop walks on from there.
+	qx, remx := 0, 0
+	if eff.X != dst.X {
+		qx, remx = scaleStart(eff.X-dst.X, srcW, dst.W)
+	}
 	spanFrom, spanTo := 0, srcW*4
 	if eff.X != dst.X || eff.W != dst.W {
 		spanFrom = qx * 4
@@ -209,6 +230,8 @@ func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int
 	width4 := p.Width * 4
 	span := srcW * 4
 	buf := p.Buf
+	stepBack := dst.W - srcW
+	stepFwd := dst.W
 
 	for y := effY; y < endY; y++ {
 		if y > effY {
@@ -233,30 +256,24 @@ func (p *PixelPainter) drawImageSmall(dst, eff *Rect, src []byte, srcW, srcH int
 			scan(spanTo - spanFrom)
 		}
 		if smallOpaque(src[srcRow+spanFrom : srcRow+spanTo]) {
-			scaleRowStep(d, src[srcRow:srcRow+span], qx, remx, srcW, dst.W-srcW)
+			// The walk fillCols makes, with no table: rem stays below dst.W and q
+			// below srcW, so the last step never reads past row. Branchless, as
+			// the step is taken or not in a pattern a predictor cannot learn for a
+			// short row: t<0 (mask -1) is the "stay" case, rem+srcW.
+			row := src[srcRow : srcRow+span]
+			q, r := qx, remx
+			for i := 0; i+4 <= len(d); i += 4 {
+				binary.LittleEndian.PutUint32(d[i:], binary.LittleEndian.Uint32(row[q*4:]))
+				t := r - stepBack
+				mask := t >> 63
+				r = t + (mask & stepFwd)
+				q += 1 + mask
+			}
 			prevRow, prevSY = lo, sy
 			continue
 		}
 		p.blendImageRow(dst, eff, src, srcW, srcRow, y*width4)
 		prevRow, prevSY = -1, -1
-	}
-}
-
-// scaleRowStep fills d with the source pixels of row, stepping the source
-// column q (with its remainder rem) as fillCols does, one destination pixel at
-// a time, with no table. back is dst.W-srcW and sw is srcW: rem stays below
-// dst.W and q below srcW, so the last step never reads past row.
-//
-//go:noinline
-func scaleRowStep(d, row []byte, q, rem, sw, back int) {
-	for i := 0; i+4 <= len(d); i += 4 {
-		binary.LittleEndian.PutUint32(d[i:], binary.LittleEndian.Uint32(row[q*4:]))
-		// Branchless: the step is taken or not in a pattern a predictor cannot
-		// learn for a short row. t<0 (mask -1) is the "stay" case, rem+sw.
-		t := rem - back
-		mask := t >> 63
-		rem = t + (mask & (back + sw))
-		q += 1 + mask
 	}
 }
 
