@@ -91,6 +91,7 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 	spanFrom := scaleIdx(eff.X-dst.X, srcW, dst.W) * 4
 	spanTo := (scaleIdx(eff.X-dst.X+eff.W-1, srcW, dst.W) + 1) * 4
 
+	var cols []int // the source column of each visible one, built on first use
 	for y := eff.Y; y < eff.Y+eff.H; y++ {
 		if y > eff.Y {
 			if rem >= back {
@@ -126,7 +127,10 @@ func (p *PixelPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 			if dst.W == srcW && eff.X == dst.X && eff.W == dst.W {
 				copy(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4])
 			} else {
-				scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], srcW, dst.W, eff.X-dst.X)
+				if cols == nil {
+					cols = p.scaleCols(srcW, dst.W, eff.X-dst.X, eff.W)
+				}
+				scaleRow(p.Buf[lo:hi], src[srcRow:srcRow+srcW*4], cols)
 			}
 			prevRow, prevSY = dstRow, sy
 			continue
@@ -196,18 +200,30 @@ func (p *CellPainter) DrawImage(dst Rect, src []byte, srcW, srcH int) {
 }
 
 // scaleRow writes one destination row by nearest-neighbour sampling of one
-// source row. Both are RGBA. dstW is the width the image was scaled to, which
-// may be wider than dst when a clip trimmed it, so x0 says which column of that
-// scaled row dst begins at.
-//
-// The caller guarantees srcW <= dstW (an enlargement) and x0+len(dst)/4 <= dstW,
-// so the source column is found once and stepped, as DrawImage steps its rows:
-// each step stays in the column or crosses into the next, and what it adds to
-// rem stays below dstW.
-func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
+// source row. Both are RGBA. cols holds, for each destination pixel, the byte
+// offset of its source pixel (see scaleCols); the caller guarantees dst has
+// 4*len(cols) bytes and every offset leaves four bytes in src.
+func scaleRow(dst, src []byte, cols []int) {
+	// One pixel is one 32-bit load and store: copy of a four byte window the
+	// compiler cannot prove is four bytes long calls memmove for every pixel.
+	for i, o := range cols {
+		binary.LittleEndian.PutUint32(dst[i*4:], binary.LittleEndian.Uint32(src[o:]))
+	}
+}
+
+// scaleCols returns, for each of the w columns from x0 of a row scaled from srcW
+// to dstW, the byte offset in a source row of the pixel it takes. Every row of
+// one image takes the same columns, so they are found once and each row is then
+// a gather, with no division and no chain of steps from one pixel to the next.
+// The slice is the painter's own, reused from one call to the next.
+func (p *PixelPainter) scaleCols(srcW, dstW, x0, w int) []int {
+	if cap(p.cols) < w {
+		p.cols = make([]int, w)
+	}
+	cols := p.cols[:w]
 	q, rem := scaleStart(x0, srcW, dstW)
 	back := dstW - srcW
-	for i := 0; i < len(dst)/4; i++ {
+	for i := range cols {
 		if i > 0 {
 			if rem >= back {
 				rem -= back
@@ -216,9 +232,9 @@ func scaleRow(dst, src []byte, srcW, dstW, x0 int) {
 				rem += srcW
 			}
 		}
-		o := q * 4
-		copy(dst[i*4:i*4+4], src[o:o+4])
+		cols[i] = q * 4
 	}
+	return cols
 }
 
 // rowOpaque reports whether every pixel of an RGBA row is fully opaque, which

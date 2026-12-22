@@ -30,6 +30,10 @@ type PixelPainter struct {
 	// [NewPixelPainterBGRA].
 	swap bool
 
+	// cols is the scratch DrawImage builds its source columns in, kept so that
+	// drawing again does not allocate.
+	cols []int
+
 	// clip is the active clip stack; the top rect confines every write. Empty
 	// means the whole surface. Managed via PushClip / PopClip.
 	clip []Rect
