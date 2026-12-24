@@ -112,3 +112,17 @@ func TestBoxDivIsTheQuotient(t *testing.T) {
 		check(d*(rng.Uint64()/d)-1, d)
 	}
 }
+
+// An alpha mean below one half gives RGBA{}, not the colour with a zero alpha,
+// before and after the quotient has cached a divisor.
+func TestBoxQuotDropsAlphaRoundingToZero(t *testing.T) {
+	q := boxQuot{norm: 4}
+	for _, c := range []struct {
+		a    uint64
+		want RGBA
+	}{{1, RGBA{}}, {2, RGBA{R: 255, G: 255, B: 255, A: 1}}, {1, RGBA{}}, {0, RGBA{}}} {
+		if got := q.pixel(255*c.a, 255*c.a, 255*c.a, c.a); got != c.want {
+			t.Fatalf("alpha sum %d of %d: %v, want %v", c.a, q.norm, got, c.want)
+		}
+	}
+}
