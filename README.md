@@ -85,7 +85,7 @@ nearest). The arithmetic is exact integer, so every byte is within 0.5 of the
 real-number area mean (asserted against an exact rational oracle), and the two passes
 run in the NEON / AVX2 kernels of
 [go-simd/boxfilter](https://github.com/go-simd/boxfilter); a call allocates
-nothing. On a 7950X, one core, 2000x1400 to 1000x700 takes 5.3 ms and Pillow
+nothing. On a 7950X, one core, 2000x1400 to 1000x700 takes 5.5 ms and Pillow
 12.1.1 `reduce` takes 7.0 ms (`go test -bench BenchmarkReduce -cpu 1`). Apple M4 Max, one core, `go test -bench Downscale -cpu 1`, load 8:
 
 | size | v0.20.0 (nearest) | v0.20.1 (float) | now |
