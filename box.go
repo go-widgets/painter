@@ -195,6 +195,15 @@ func boxRelease(sc *boxScratch) {
 // Nil outside tests.
 var boxRowSummed func()
 
+// boxRowGrouped and boxRowDirect are test seams for two fast paths, whose
+// pixels are those of the general ones: a row summed by whole groups after the
+// vertical pass or on a single source row, and the number of opaque pixels of a
+// row written straight into the surface.
+var (
+	boxRowGrouped func()
+	boxRowDirect  func(n int)
+)
+
 // grow returns s resized to n, reallocating only when it is too small.
 func grow[T any](s []T, n int) []T {
 	if cap(s) < n {
@@ -247,15 +256,19 @@ func boxHSpan[T uint32 | uint64](v []T, s *boxSpan, lo int) (r, g, b, a uint64) 
 func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 	boxReduce(dst, eff, src, srcW, srcH, func(y int, row []RGBA) {
 		dOff := y*p.Width*4 + eff.X*4
-		swap := p.swap
+		swap, direct := p.swap, 0
 		for _, c := range row {
 			if c.A == 0xFF && !swap {
 				px := p.Buf[dOff : dOff+4 : dOff+4]
 				px[0], px[1], px[2], px[3] = c.R, c.G, c.B, 0xFF
+				direct++
 			} else {
 				p.blendInto(dOff, c)
 			}
 			dOff += 4
+		}
+		if boxRowDirect != nil {
+			boxRowDirect(direct)
 		}
 	})
 }
@@ -333,6 +346,9 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, putRow func(y int, row
 			if groups {
 				boxfilter.SumGroups(sc.g32, sc.v32, int(ax.srcN))
 				q.groups(sc.res, sc.g32)
+				if boxRowGrouped != nil {
+					boxRowGrouped()
+				}
 				break
 			}
 			for xi := range sc.xs {
@@ -383,6 +399,9 @@ func boxReduceStretch(ax, ay boxAxis, dst, eff Rect, src []byte, srcW, srcH int,
 			// Every weight 1 on both axes: one pass, no accumulator row.
 			boxfilter.SumBlocks(sc.g32, src[(vs.i0*srcW+lo)*4:], srcW*4, int(ax.srcN), 1)
 			q.groups(sc.res, sc.g32)
+			if boxRowGrouped != nil {
+				boxRowGrouped()
+			}
 		} else {
 			clear(sc.v32)
 			boxfilter.AccumPremul(sc.v32, src[(vs.i0*srcW+lo)*4:(vs.i0*srcW+hi)*4], uint32(vs.w0))
