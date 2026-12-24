@@ -484,11 +484,17 @@ func (r *Recorder) SetTextScale(n int) { r.scale = max(n, 1) }
 // TextScale is the magnification Text is drawn at.
 func (r *Recorder) TextScale() int { return max(r.scale, 1) }
 
-// TextWidth is how wide s is drawn.
-func (r *Recorder) TextWidth(s string) int { return len(s) * painter.GlyphAdvance * r.TextScale() }
+// TextWidth is how wide s is drawn, math.MaxInt at most.
+func (r *Recorder) TextWidth(s string) int {
+	// Rect.Area is a product that saturates instead of wrapping.
+	advance := painter.Rect{W: len(s), H: painter.GlyphAdvance}.Area()
+	return painter.Rect{W: advance, H: r.TextScale()}.Area()
+}
 
-// TextHeight is how tall a line is drawn.
-func (r *Recorder) TextHeight() int { return painter.GlyphHeight * r.TextScale() }
+// TextHeight is how tall a line is drawn, math.MaxInt at most.
+func (r *Recorder) TextHeight() int {
+	return painter.Rect{W: painter.GlyphHeight, H: r.TextScale()}.Area()
+}
 
 // Text draws s with the built-in 5x7 font as glyph outlines, (x, y) the
 // top-left corner. See the package comment. Implements painter.Painter.
@@ -514,15 +520,21 @@ func (r *Recorder) Text(x, y int, s string, ink painter.RGBA) {
 			return
 		}
 	}
-	x, y = r.shift(x, y)
 	n := r.TextScale()
+	if !inRange(n) {
+		r.fail(ErrRange)
+		return
+	}
+	x, y = r.shift(x, y)
 	var d []byte
 	for k := range len(s) {
 		cols, ok := painter.Glyph(s[k])
 		if !ok {
 			continue
 		}
-		gx := x + k*painter.GlyphAdvance*n
+		// 64 bits: x and n are within MaxCoord and k within maxText, which an
+		// int of 32 bits does not hold.
+		gx := int64(x) + int64(k)*painter.GlyphAdvance*int64(n)
 		for row := range painter.GlyphHeight {
 			// bits has bit col set where this row of the glyph is inked; each
 			// maximal run of set bits becomes one rectangle.
@@ -535,15 +547,15 @@ func (r *Recorder) Text(x, y int, s string, ink painter.RGBA) {
 				run := mbits.TrailingZeros(^(bits >> col))
 				bits &^= (1<<run - 1) << col
 				d = append(d, 'M')
-				d = strconv.AppendInt(d, int64(gx+col*n), 10)
+				d = strconv.AppendInt(d, gx+int64(col)*int64(n), 10)
 				d = append(d, ' ')
-				d = strconv.AppendInt(d, int64(y+row*n), 10)
+				d = strconv.AppendInt(d, int64(y)+int64(row)*int64(n), 10)
 				d = append(d, 'h')
-				d = strconv.AppendInt(d, int64(run*n), 10)
+				d = strconv.AppendInt(d, int64(run)*int64(n), 10)
 				d = append(d, 'v')
 				d = strconv.AppendInt(d, int64(n), 10)
 				d = append(d, 'h')
-				d = strconv.AppendInt(d, int64(-run*n), 10)
+				d = strconv.AppendInt(d, -int64(run)*int64(n), 10)
 				d = append(d, 'z')
 			}
 		}

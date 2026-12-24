@@ -5,11 +5,12 @@
 package painter
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"math"
+	"strconv"
+	"unicode"
+	"unicode/utf8"
 )
 
 // errInconsistent is what WriteANSI returns for a grid whose W, H and Cells
@@ -74,15 +75,21 @@ func (p *CellPainter) PopTranslate() {
 	p.far = hasResidue(p.off)
 }
 
+// maxCells bounds the grid NewCellPainter allocates.
+const maxCells = 1 << 22
+
 // NewCellPainter builds a fresh painter over an allocated grid. The
 // grid is initialized to space + black on black — the widget draws
 // its own background. A CellPainter whose W, H and Cells disagree (a negative
 // size, or fewer than W*H cells) draws nothing and WriteANSI returns an error.
+//
+// NewCellPainter allocates at most maxCells = 4194304 (1<<22) cells, 48 MiB:
+// far above any terminal. A larger grid, or a negative size, is refused: the
+// painter returned has that W and H and no cells. A caller that really wants a
+// larger grid builds the CellPainter with its own Cells.
 func NewCellPainter(w, h int) *CellPainter {
-	// A size that has no grid (negative, or whose area does not fit an int) is
-	// the inconsistent painter the doc describes: no cells, so nothing is drawn.
-	// w*h is not computed before the check, it could wrap into a valid length.
-	if w < 0 || h < 0 || (w > 0 && h > math.MaxInt/w) {
+	// areaFits does not form w*h, which could wrap into a valid length.
+	if !areaFits(maxCells, w, h) {
 		return &CellPainter{W: w, H: h}
 	}
 	cells := make([]Cell, w*h)
@@ -148,6 +155,9 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 		p.setFg(x0, y, '│', c)
 		p.setFg(x1, y, '│', c)
 	}
+	// Not deferred: nothing between the save and this line calls out of the
+	// package (setFg writes the painter's own cells), so there is no panic a
+	// caller could recover from with the translation still dropped.
 	p.off, p.far = off, far
 	_ = lineW
 }
@@ -195,10 +205,31 @@ func (p *CellPainter) Text(x, y int, s string, ink RGBA) {
 	if !p.usable() {
 		return
 	}
+	// x+i (i below len(s)) wraps only when x is this close to the int maximum;
+	// under a translation the wrapped column could land on the grid.
+	if x > math.MaxInt-len(s) {
+		p.textWide(x, y, s, ink)
+		return
+	}
 	i := 0
 	for _, r := range s {
 		p.setFg(x+i, y, r, ink)
 		i++
+	}
+}
+
+// textWide is Text for a run whose columns do not fit an int in the caller's
+// coordinates: each column is moved onto the grid in wide arithmetic.
+func (p *CellPainter) textWide(x, y int, s string, ink RGBA) {
+	o := currentOffset(p.off)
+	col := wideOf(x).add(wideOf(o.dx)).add(o.ex)
+	row := shiftExact(y, o.dy, o.ey)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
+	for _, r := range s {
+		p.setFg(col.sat(), row, r, ink) // setFg drops what misses the grid
+		col = col.add(wideOf(1))
 	}
 }
 
@@ -234,6 +265,10 @@ func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
 // raw-mode Terminal.app (ONLCR off): LF alone doesn't reset column,
 // so rows 1..N would be written to wrapped positions and the frame
 // would end up blank except for the last row.
+//
+// Control and format runes held by cells are replaced (see printable). A frame
+// larger than ansiChunk reaches w in several Writes; the count returned is the
+// total written, including on error.
 func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 	if !p.usable() {
 		return 0, errInconsistent
@@ -243,20 +278,62 @@ func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 	if p.W == 0 || p.H == 0 {
 		return 0, nil
 	}
-	var buf bytes.Buffer
+	// The output is handed over in pieces of about ansiChunk, so the memory held
+	// does not grow with the grid.
+	buf := make([]byte, 0, min(p.W*p.H, ansiChunk/cellBytes)*cellBytes+cellBytes)
+	written := 0
 	for y := 0; y < p.H; y++ {
-		fmt.Fprintf(&buf, "\x1b[%d;1H", y+1)
-		for x := 0; x < p.W; x++ {
-			c := p.Cells[y*p.W+x]
+		buf = append(buf, "\x1b["...)
+		buf = strconv.AppendInt(buf, int64(y)+1, 10)
+		buf = append(buf, ";1H"...)
+		for _, c := range p.Cells[y*p.W : y*p.W+p.W] {
 			// truecolor fg + bg + rune
-			fmt.Fprintf(&buf,
-				"\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c",
-				c.Fg.R, c.Fg.G, c.Fg.B,
-				c.Bg.R, c.Bg.G, c.Bg.B,
-				c.Rune,
-			)
+			buf = appendColor(append(buf, "\x1b[38;2;"...), c.Fg)
+			buf = appendColor(append(buf, "\x1b[48;2;"...), c.Bg)
+			buf = utf8.AppendRune(buf, printable(c.Rune))
+			if len(buf) >= ansiChunk {
+				n, err := w.Write(buf)
+				written += n
+				if err != nil {
+					return written, err
+				}
+				buf = buf[:0]
+			}
 		}
-		buf.WriteString("\x1b[0m")
+		buf = append(buf, "\x1b[0m"...)
 	}
-	return w.Write(buf.Bytes())
+	n, err := w.Write(buf)
+	return written + n, err
+}
+
+const (
+	// ansiChunk is the size at which WriteANSI hands its buffer to the writer;
+	// a smaller frame is one Write.
+	ansiChunk = 1 << 20
+	// cellBytes is room for one cell: two colour sequences and a rune.
+	cellBytes = 48
+)
+
+// appendColor ends an SGR truecolor sequence with the three components of c.
+func appendColor(buf []byte, c RGBA) []byte {
+	buf = strconv.AppendUint(buf, uint64(c.R), 10)
+	buf = append(buf, ';')
+	buf = strconv.AppendUint(buf, uint64(c.G), 10)
+	buf = append(buf, ';')
+	buf = strconv.AppendUint(buf, uint64(c.B), 10)
+	return append(buf, 'm')
+}
+
+// printable is the rune WriteANSI sends for a cell holding r: a C0, DEL or C1
+// control and a Unicode format character (category Cf) become U+FFFD, and the
+// zero rune of an unset Cell a space. It does not measure widths: a combining
+// mark takes no column and a wide rune takes two.
+func printable(r rune) rune {
+	switch {
+	case r == 0:
+		return ' '
+	case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+		return utf8.RuneError
+	}
+	return r
 }

@@ -4,7 +4,12 @@
 
 package painter
 
-import "github.com/go-gfx/gfx/vector"
+import (
+	"math"
+	"strconv"
+
+	"github.com/go-gfx/gfx/vector"
+)
 
 // PixelPainter writes the primitive set into an RGBA byte buffer —
 // the deployment target for the WUI (browser canvas + putImageData)
@@ -371,19 +376,45 @@ func (p *PixelPainter) TextScale() int {
 
 // TextWidth is how wide s will be drawn, so a caller can right-align it or
 // decide it does not fit. It was arithmetic every caller did for itself, with
-// the advance hard-coded, which is a number that has just changed.
+// the advance hard-coded, which is a number that has just changed. A width
+// beyond the int range is math.MaxInt.
 func (p *PixelPainter) TextWidth(s string) int {
-	return len(s) * glyphAdvance * p.TextScale()
+	return satMul(satMul(len(s), glyphAdvance), p.TextScale())
 }
 
-// TextHeight is how tall a line of the built-in font is drawn.
-func (p *PixelPainter) TextHeight() int { return glyphHeight * p.TextScale() }
+// TextHeight is how tall a line of the built-in font is drawn, math.MaxInt at
+// most.
+func (p *PixelPainter) TextHeight() int {
+	if n := p.TextScale(); n <= math.MaxInt/glyphHeight {
+		return glyphHeight * n
+	}
+	return math.MaxInt
+}
+
+// textSmall is 2^28 where an int is 64 bits, 2^12 where it is 32: coordinates
+// within +-textSmall, and a length and a scale below it, form no sum or product
+// near the int range.
+const textSmall = 1 << (strconv.IntSize/2 - 4)
+
+// textSaturated is a test seam: called each time text is placed with overflow
+// checks, which ordinary text must never need.
+var textSaturated func()
+
+// smallText reports, in one comparison, that x, y, length and n are all small
+// enough for Text's plain loop. A wrapped x+textSmall is a huge uint.
+func smallText(x, y, length, n int) bool {
+	return uint(x+textSmall)|uint(y+textSmall)|uint(length)|uint(n) < 2*textSmall
+}
 
 // Text paints s at (x, y) using the built-in 5×7 bitmap font (see font.go).
 // Each glyph is 5 columns × 7 rows + 1 pixel of inter-glyph spacing (advance =
 // 6), magnified by [PixelPainter.TextScale].
 func (p *PixelPainter) Text(x, y int, s string, ink RGBA) {
 	n := p.TextScale()
+	if !smallText(x, y, len(s), n) && !textFits(x, y, len(s), n) {
+		p.textWide(x, y, s, n, ink)
+		return
+	}
 	for k := 0; k < len(s); k++ {
 		bits, ok := font5x7[s[k]]
 		if !ok {
@@ -407,6 +438,70 @@ func (p *PixelPainter) Text(x, y int, s string, ink RGBA) {
 			}
 		}
 	}
+}
+
+// textFits reports whether every coordinate Text's plain loop forms is an int:
+// none passes x+length*glyphAdvance*n or y+glyphHeight*n. A sum that reaches
+// math.MaxInt exactly is sent the wide way too.
+func textFits(x, y, length, n int) bool {
+	if textSaturated != nil {
+		textSaturated()
+	}
+	// glyphAdvance*n and glyphHeight*n are both below 8*n.
+	if n > math.MaxInt/8 {
+		return false
+	}
+	// The width is judged on its own: added to a negative x, a saturated
+	// product would fall back below the maximum.
+	width := satMul(length, glyphAdvance*n)
+	return width < math.MaxInt &&
+		satAdd(x, width) < math.MaxInt &&
+		satAdd(y, glyphHeight*n) < math.MaxInt
+}
+
+// textWide is Text for coordinates or a scale whose sums do not fit an int. The
+// glyph positions are formed in wide arithmetic, in surface coordinates, and
+// each lit block is cut to the surface before it becomes a Rect.
+func (p *PixelPainter) textWide(x, y int, s string, n int, ink RGBA) {
+	// FillRect drops every block of an inconsistent painter.
+	o := currentOffset(p.off)
+	gx := wideOf(x).add(wideOf(o.dx)).add(o.ex)
+	gy := wideOf(y).add(wideOf(o.dy)).add(o.ey)
+	saved := p.xlate
+	p.xlate = xlate{}
+	defer func() { p.xlate = saved }()
+	advance := wideTimes(n, glyphAdvance)
+	for k := 0; k < len(s); k++ {
+		bits, ok := font5x7[s[k]]
+		for col := 0; ok && col < 5; col++ {
+			x0, x1 := cutSpan(gx.add(wideTimes(n, col)), n, p.Width)
+			for row := 0; row < glyphHeight; row++ {
+				if bits[col]&(1<<row) == 0 {
+					continue
+				}
+				y0, y1 := cutSpan(gy.add(wideTimes(n, row)), n, p.Height)
+				// An empty block is FillRect's to drop.
+				p.FillRect(Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, ink)
+			}
+		}
+		gx = gx.add(advance)
+	}
+}
+
+// wideTimes is n added k times, for the small k of a glyph.
+func wideTimes(n, k int) wide {
+	var t wide
+	for range k {
+		t = t.add(wideOf(n))
+	}
+	return t
+}
+
+// cutSpan is the run [at, at+n) cut to [0, size).
+func cutSpan(at wide, n, size int) (from, to int) {
+	from = min(max(at.sat(), 0), size)
+	to = min(max(at.add(wideOf(n)).sat(), 0), size)
+	return from, to
 }
 
 // Size returns Width × Height in pixels.

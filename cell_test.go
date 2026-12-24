@@ -12,6 +12,15 @@ import (
 	"testing"
 )
 
+// One cell above the cap is small enough to allocate, so this fails by
+// assertion when the refusal is missing. It runs before the extreme sizes,
+// which would crash the test binary instead.
+func TestNewCellPainterRefusesOneAboveTheCap(t *testing.T) {
+	if p := NewCellPainter(maxCells+1, 1); p.Cells != nil {
+		t.Fatalf("NewCellPainter(%d, 1) allocated %d cells, want a refusal", maxCells+1, len(p.Cells))
+	}
+}
+
 func TestCellPainterSize(t *testing.T) {
 	p := NewCellPainter(5, 3)
 	if w, h := p.Size(); w != 5 || h != 3 {
