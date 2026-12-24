@@ -20,7 +20,9 @@ turn the same calls into different things:
 - **`CellPainter`** writes into a grid of terminal cells (rune, foreground,
   background) with a 24-bit ANSI serialiser. `NewCellPainter` takes at most
   4194304 cells (2048x2048); a larger or negative size gives a painter with no
-  cells, on which every call draws nothing.
+  cells, on which every call draws nothing. `WriteANSI` replaces C0/C1 control
+  runes with U+FFFD, and hands a frame larger than 1 MiB to the writer in
+  several `Write` calls.
 
 A widget never learns which one it was handed. That is what lets
 [go-widgets/toolkit](https://github.com/go-widgets/toolkit), whose

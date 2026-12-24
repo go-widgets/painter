@@ -5,11 +5,12 @@
 package painter
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"math"
+	"strconv"
+	"unicode"
+	"unicode/utf8"
 )
 
 // errInconsistent is what WriteANSI returns for a grid whose W, H and Cells
@@ -273,20 +274,61 @@ func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 	if p.W == 0 || p.H == 0 {
 		return 0, nil
 	}
-	var buf bytes.Buffer
+	// The output is handed over in pieces of about ansiChunk, so the memory held
+	// does not grow with the grid.
+	buf := make([]byte, 0, min(p.W*p.H, ansiChunk/cellBytes)*cellBytes+cellBytes)
+	written := 0
 	for y := 0; y < p.H; y++ {
-		fmt.Fprintf(&buf, "\x1b[%d;1H", y+1)
-		for x := 0; x < p.W; x++ {
-			c := p.Cells[y*p.W+x]
+		buf = append(buf, "\x1b["...)
+		buf = strconv.AppendInt(buf, int64(y)+1, 10)
+		buf = append(buf, ";1H"...)
+		for _, c := range p.Cells[y*p.W : y*p.W+p.W] {
 			// truecolor fg + bg + rune
-			fmt.Fprintf(&buf,
-				"\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c",
-				c.Fg.R, c.Fg.G, c.Fg.B,
-				c.Bg.R, c.Bg.G, c.Bg.B,
-				c.Rune,
-			)
+			buf = appendColor(append(buf, "\x1b[38;2;"...), c.Fg)
+			buf = appendColor(append(buf, "\x1b[48;2;"...), c.Bg)
+			buf = utf8.AppendRune(buf, printable(c.Rune))
+			if len(buf) >= ansiChunk {
+				n, err := w.Write(buf)
+				written += n
+				if err != nil {
+					return written, err
+				}
+				buf = buf[:0]
+			}
 		}
-		buf.WriteString("\x1b[0m")
+		buf = append(buf, "\x1b[0m"...)
 	}
-	return w.Write(buf.Bytes())
+	n, err := w.Write(buf)
+	return written + n, err
+}
+
+const (
+	// ansiChunk is the size at which WriteANSI hands its buffer to the writer:
+	// a frame of any terminal in use is one Write.
+	ansiChunk = 1 << 20
+	// cellBytes is room for one cell: two colour sequences and a rune.
+	cellBytes = 48
+)
+
+// appendColor ends an SGR truecolor sequence with the three components of c.
+func appendColor(buf []byte, c RGBA) []byte {
+	buf = strconv.AppendUint(buf, uint64(c.R), 10)
+	buf = append(buf, ';')
+	buf = strconv.AppendUint(buf, uint64(c.G), 10)
+	buf = append(buf, ';')
+	buf = strconv.AppendUint(buf, uint64(c.B), 10)
+	return append(buf, 'm')
+}
+
+// printable is the rune WriteANSI sends for a cell holding r: a C0, DEL or C1
+// control becomes U+FFFD, and the zero rune of an unset Cell a space, so that
+// every cell takes a column and none of it is read as a command.
+func printable(r rune) rune {
+	switch {
+	case r == 0:
+		return ' '
+	case unicode.IsControl(r):
+		return utf8.RuneError
+	}
+	return r
 }

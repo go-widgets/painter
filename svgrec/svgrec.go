@@ -484,11 +484,17 @@ func (r *Recorder) SetTextScale(n int) { r.scale = max(n, 1) }
 // TextScale is the magnification Text is drawn at.
 func (r *Recorder) TextScale() int { return max(r.scale, 1) }
 
-// TextWidth is how wide s is drawn.
-func (r *Recorder) TextWidth(s string) int { return len(s) * painter.GlyphAdvance * r.TextScale() }
+// TextWidth is how wide s is drawn, math.MaxInt at most.
+func (r *Recorder) TextWidth(s string) int {
+	// Rect.Area is a product that saturates instead of wrapping.
+	advance := painter.Rect{W: len(s), H: painter.GlyphAdvance}.Area()
+	return painter.Rect{W: advance, H: r.TextScale()}.Area()
+}
 
-// TextHeight is how tall a line is drawn.
-func (r *Recorder) TextHeight() int { return painter.GlyphHeight * r.TextScale() }
+// TextHeight is how tall a line is drawn, math.MaxInt at most.
+func (r *Recorder) TextHeight() int {
+	return painter.Rect{W: painter.GlyphHeight, H: r.TextScale()}.Area()
+}
 
 // Text draws s with the built-in 5x7 font as glyph outlines, (x, y) the
 // top-left corner. See the package comment. Implements painter.Painter.

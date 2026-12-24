@@ -6,6 +6,7 @@ package painter
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/go-gfx/gfx/vector"
 )
@@ -378,19 +379,51 @@ func (p *PixelPainter) TextScale() int {
 // the advance hard-coded, which is a number that has just changed. A width
 // beyond the int range is math.MaxInt.
 func (p *PixelPainter) TextWidth(s string) int {
-	return satMul(satMul(len(s), glyphAdvance), p.TextScale())
+	n := p.TextScale()
+	if uint(len(s))|uint(n) < textSmall {
+		return len(s) * glyphAdvance * n
+	}
+	return textWidthSaturated(len(s), n)
 }
 
 // TextHeight is how tall a line of the built-in font is drawn, math.MaxInt at
 // most.
-func (p *PixelPainter) TextHeight() int { return satMul(glyphHeight, p.TextScale()) }
+func (p *PixelPainter) TextHeight() int {
+	if n := p.TextScale(); n <= math.MaxInt/glyphHeight {
+		return glyphHeight * n
+	}
+	return math.MaxInt
+}
+
+// textSmall is 2^28 where an int is 64 bits, 2^12 where it is 32: coordinates
+// within +-textSmall, and a length and a scale below it, form no sum or product
+// near the int range.
+const textSmall = 1 << (strconv.IntSize/2 - 4)
+
+// textSaturated is a test seam: called each time text is measured or placed
+// with overflow checks, which ordinary text must never need.
+var textSaturated func()
+
+// textWidthSaturated is TextWidth for a length or a scale of textSmall or more.
+func textWidthSaturated(length, n int) int {
+	if textSaturated != nil {
+		textSaturated()
+	}
+	return satMul(satMul(length, glyphAdvance), n)
+}
+
+// smallText reports, in one comparison, that x, y, length and n are all small
+// enough for Text's plain loop. A wrapped x+textSmall is a huge uint.
+func smallText(x, y, length, n int) bool {
+	return uint(x+textSmall)|uint(y+textSmall)|uint(length)|uint(n) < 2*textSmall
+}
 
 // Text paints s at (x, y) using the built-in 5×7 bitmap font (see font.go).
 // Each glyph is 5 columns × 7 rows + 1 pixel of inter-glyph spacing (advance =
 // 6), magnified by [PixelPainter.TextScale].
 func (p *PixelPainter) Text(x, y int, s string, ink RGBA) {
 	n := p.TextScale()
-	if !textFits(x, y, len(s), n) {
+	if !smallText(x, y, len(s), n) && !textFits(x, y, len(s), n) {
 		p.textWide(x, y, s, n, ink)
 		return
 	}
@@ -428,6 +461,9 @@ func (p *PixelPainter) textPlain(x, y int, s string, n int, ink RGBA) {
 // none passes x+length*glyphAdvance*n or y+glyphHeight*n. A sum that reaches
 // math.MaxInt exactly is sent the wide way too.
 func textFits(x, y, length, n int) bool {
+	if textSaturated != nil {
+		textSaturated()
+	}
 	// glyphAdvance*n and glyphHeight*n are both below 8*n.
 	if n > math.MaxInt/8 {
 		return false

@@ -185,6 +185,21 @@ func TestTextScale(t *testing.T) {
 	}
 }
 
+// A size beyond an int is math.MaxInt, never a wrapped one.
+func TestTextMetricsSaturate(t *testing.T) {
+	r := newRec(t, 40, 30)
+	for _, n := range []int{math.MaxInt / 6, math.MaxInt} {
+		r.SetTextScale(n)
+		if r.TextWidth("AB") != math.MaxInt || r.TextHeight() != math.MaxInt {
+			t.Errorf("scale %d metrics: %d %d", n, r.TextWidth("AB"), r.TextHeight())
+		}
+	}
+	r.SetTextScale(math.MaxInt)
+	if r.TextWidth("") != 0 {
+		t.Errorf("width of nothing = %d", r.TextWidth(""))
+	}
+}
+
 func TestTextSkipsUndrawnBytesButAdvances(t *testing.T) {
 	r := newRec(t, 40, 30)
 	r.Text(0, 0, "a-", black) // 'a' is not in the font; '-' sits at the second cell
