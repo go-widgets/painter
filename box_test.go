@@ -339,12 +339,17 @@ const boxBound = 0.5 + 1e-6
 func boxCheck(t testing.TB, src []byte, sw, sh, dw, dh int) {
 	t.Helper()
 	seen := make([]bool, dw*dh)
-	boxReduce(Rect{W: dw, H: dh}, Rect{W: dw, H: dh}, src, sw, sh, func(y, x int, c RGBA) {
-		seen[y*dw+x] = true
-		r, g, b, a := boxOracle(src, sw, sh, dw, dh, x, y)
-		for k, pair := range [][2]float64{{r, float64(c.R)}, {g, float64(c.G)}, {b, float64(c.B)}, {a, float64(c.A)}} {
-			if math.Abs(pair[0]-pair[1]) > boxBound {
-				t.Fatalf("%dx%d->%dx%d (%d,%d) ch%d: got %v, oracle %.4f, bound %.1f", sw, sh, dw, dh, x, y, k, pair[1], pair[0], boxBound)
+	boxReduce(Rect{W: dw, H: dh}, Rect{W: dw, H: dh}, src, sw, sh, func(y int, row []RGBA) {
+		for x, c := range row {
+			if c.A == 0 {
+				continue // nothing drawn
+			}
+			seen[y*dw+x] = true
+			r, g, b, a := boxOracle(src, sw, sh, dw, dh, x, y)
+			for k, pair := range [][2]float64{{r, float64(c.R)}, {g, float64(c.G)}, {b, float64(c.B)}, {a, float64(c.A)}} {
+				if math.Abs(pair[0]-pair[1]) > boxBound {
+					t.Fatalf("%dx%d->%dx%d (%d,%d) ch%d: got %v, oracle %.4f, bound %.1f", sw, sh, dw, dh, x, y, k, pair[1], pair[0], boxBound)
+				}
 			}
 		}
 	})
@@ -433,14 +438,26 @@ func TestBoxSkipsTransparentPixels(t *testing.T) {
 	src := make([]byte, 8*8*4) // fully transparent
 	n := 0
 	noPanic(t, "transparent source", func() {
-		boxReduce(Rect{W: 2, H: 2}, Rect{W: 2, H: 2}, src, 8, 8, func(int, int, RGBA) { n++ })
+		boxReduce(Rect{W: 2, H: 2}, Rect{W: 2, H: 2}, src, 8, 8, func(_ int, row []RGBA) {
+			for _, c := range row {
+				if c.A != 0 {
+					n++
+				}
+			}
+		})
 	})
 	if n != 0 {
 		t.Fatalf("%d pixels drawn from a transparent source", n)
 	}
 	src[3] = 1 // one source pixel of alpha 1 among 16: mean 1/16, rounds to 0
 	noPanic(t, "faint source", func() {
-		boxReduce(Rect{W: 2, H: 2}, Rect{W: 2, H: 2}, src, 8, 8, func(int, int, RGBA) { n++ })
+		boxReduce(Rect{W: 2, H: 2}, Rect{W: 2, H: 2}, src, 8, 8, func(_ int, row []RGBA) {
+			for _, c := range row {
+				if c.A != 0 {
+					n++
+				}
+			}
+		})
 	})
 	if n != 0 {
 		t.Fatalf("alpha 1/16 drew %d pixels", n)
