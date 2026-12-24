@@ -18,7 +18,9 @@ turn the same calls into different things:
   window, a browser `<canvas>`, an Android surface or an image encoder then
   presents;
 - **`CellPainter`** writes into a grid of terminal cells (rune, foreground,
-  background) with a 24-bit ANSI serialiser.
+  background) with a 24-bit ANSI serialiser. `NewCellPainter` takes at most
+  4194304 cells (2048x2048); a larger or negative size gives a painter with no
+  cells, on which every call draws nothing.
 
 A widget never learns which one it was handed. That is what lets
 [go-widgets/toolkit](https://github.com/go-widgets/toolkit), whose

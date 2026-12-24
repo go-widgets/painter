@@ -60,12 +60,13 @@ func (r Rect) Contains(px, py int) bool {
 // Empty reports whether r covers no unit: a zero or negative width or height.
 func (r Rect) Empty() bool { return r.W <= 0 || r.H <= 0 }
 
-// Area is the number of units r covers, 0 for an empty rectangle.
+// Area is the number of units r covers, 0 for an empty rectangle and
+// math.MaxInt for one that covers more units than an int counts.
 func (r Rect) Area() int {
 	if r.Empty() {
 		return 0
 	}
-	return r.W * r.H
+	return satMul(r.W, r.H)
 }
 
 // Intersect returns the part of r that lies inside o. When the two do not

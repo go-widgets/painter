@@ -219,7 +219,7 @@ func shiftPointFar(s []offset, x, y int) (int, int) {
 }
 
 // shiftPoint moves (x, y) by the top translation of s, which the caller has
-// found non-empty (PutPixel and setFg test it first: a painter with no
+// found non-empty (putPixelExact and setFg test it first: a painter with no
 // translation pays for neither the call nor the read). ok is false when a sum
 // wrapped; the point is then [shiftPointSat].
 //

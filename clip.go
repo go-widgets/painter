@@ -101,6 +101,15 @@ func ordinary(r Rect) bool {
 // saturating path, which an ordinary rectangle must never need.
 var intersectSaturated func()
 
+// satMul is a*b for a, b >= 0, math.MaxInt where the product does not fit.
+func satMul(a, b int) int {
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	if hi != 0 || lo > math.MaxInt {
+		return math.MaxInt
+	}
+	return int(lo)
+}
+
 // satAdd is a+b, saturating at the int range instead of wrapping.
 func satAdd(a, b int) int {
 	c := a + b

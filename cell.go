@@ -74,15 +74,21 @@ func (p *CellPainter) PopTranslate() {
 	p.far = hasResidue(p.off)
 }
 
+// maxCells bounds the grid NewCellPainter allocates.
+const maxCells = 1 << 22
+
 // NewCellPainter builds a fresh painter over an allocated grid. The
 // grid is initialized to space + black on black — the widget draws
 // its own background. A CellPainter whose W, H and Cells disagree (a negative
 // size, or fewer than W*H cells) draws nothing and WriteANSI returns an error.
+//
+// NewCellPainter allocates at most maxCells = 4194304 (1<<22) cells, 48 MiB:
+// far above any terminal. A larger grid, or a negative size, is refused: the
+// painter returned has that W and H and no cells. A caller that really wants a
+// larger grid builds the CellPainter with its own Cells.
 func NewCellPainter(w, h int) *CellPainter {
-	// A size that has no grid (negative, or whose area does not fit an int) is
-	// the inconsistent painter the doc describes: no cells, so nothing is drawn.
-	// w*h is not computed before the check, it could wrap into a valid length.
-	if w < 0 || h < 0 || (w > 0 && h > math.MaxInt/w) {
+	// areaFits does not form w*h, which could wrap into a valid length.
+	if !areaFits(maxCells, w, h) {
 		return &CellPainter{W: w, H: h}
 	}
 	cells := make([]Cell, w*h)
@@ -148,6 +154,9 @@ func (p *CellPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 		p.setFg(x0, y, '│', c)
 		p.setFg(x1, y, '│', c)
 	}
+	// Not deferred: nothing between the save and this line calls out of the
+	// package (setFg writes the painter's own cells), so there is no panic a
+	// caller could recover from with the translation still dropped.
 	p.off, p.far = off, far
 	_ = lineW
 }
@@ -195,10 +204,31 @@ func (p *CellPainter) Text(x, y int, s string, ink RGBA) {
 	if !p.usable() {
 		return
 	}
+	// x+i (i below len(s)) wraps only when x is this close to the int maximum;
+	// under a translation the wrapped column could land on the grid.
+	if x > math.MaxInt-len(s) {
+		p.textWide(x, y, s, ink)
+		return
+	}
 	i := 0
 	for _, r := range s {
 		p.setFg(x+i, y, r, ink)
 		i++
+	}
+}
+
+// textWide is Text for a run whose columns do not fit an int in the caller's
+// coordinates: each column is moved onto the grid in wide arithmetic.
+func (p *CellPainter) textWide(x, y int, s string, ink RGBA) {
+	o := currentOffset(p.off)
+	col := wideOf(x).add(wideOf(o.dx)).add(o.ex)
+	row := shiftExact(y, o.dy, o.ey)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
+	for _, r := range s {
+		p.setFg(col.sat(), row, r, ink) // setFg drops what misses the grid
+		col = col.add(wideOf(1))
 	}
 }
 
