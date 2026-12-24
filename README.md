@@ -22,11 +22,12 @@ turn the same calls into different things:
   4194304 cells (2048x2048); a larger or negative size gives a painter with no
   cells, on which every call draws nothing. `WriteANSI` replaces C0/C1 control
   and Unicode format (category Cf) runes with U+FFFD, which includes the
-  zero-width joiners and the soft hyphen, and hands a frame larger than 1 MiB
-  to the writer in several `Write` calls.
+  zero-width joiners and the soft hyphen (the zero rune marks an unset cell and
+  is written as a space), and hands a frame larger than 1 MiB to the writer in
+  several `Write` calls.
 
-Text metrics do not wrap: `TextWidth`, `TextHeight` (on `PixelPainter` and on
-`svgrec.Recorder`) and `Rect.Area` stop at `math.MaxInt`, and
+Sizes do not wrap: the text metrics `TextWidth` and `TextHeight` (on
+`PixelPainter` and on `svgrec.Recorder`) and `Rect.Area` stop at `math.MaxInt`, and
 `svgrec.Recorder.Text` refuses a text scale above `svgrec.MaxCoord` with
 `ErrRange`.
 
