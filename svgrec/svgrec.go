@@ -520,15 +520,21 @@ func (r *Recorder) Text(x, y int, s string, ink painter.RGBA) {
 			return
 		}
 	}
-	x, y = r.shift(x, y)
 	n := r.TextScale()
+	if !inRange(n) {
+		r.fail(ErrRange)
+		return
+	}
+	x, y = r.shift(x, y)
 	var d []byte
 	for k := range len(s) {
 		cols, ok := painter.Glyph(s[k])
 		if !ok {
 			continue
 		}
-		gx := x + k*painter.GlyphAdvance*n
+		// 64 bits: x and n are within MaxCoord and k within maxText, which an
+		// int of 32 bits does not hold.
+		gx := int64(x) + int64(k)*painter.GlyphAdvance*int64(n)
 		for row := range painter.GlyphHeight {
 			// bits has bit col set where this row of the glyph is inked; each
 			// maximal run of set bits becomes one rectangle.
@@ -541,15 +547,15 @@ func (r *Recorder) Text(x, y int, s string, ink painter.RGBA) {
 				run := mbits.TrailingZeros(^(bits >> col))
 				bits &^= (1<<run - 1) << col
 				d = append(d, 'M')
-				d = strconv.AppendInt(d, int64(gx+col*n), 10)
+				d = strconv.AppendInt(d, gx+int64(col)*int64(n), 10)
 				d = append(d, ' ')
-				d = strconv.AppendInt(d, int64(y+row*n), 10)
+				d = strconv.AppendInt(d, int64(y)+int64(row)*int64(n), 10)
 				d = append(d, 'h')
-				d = strconv.AppendInt(d, int64(run*n), 10)
+				d = strconv.AppendInt(d, int64(run)*int64(n), 10)
 				d = append(d, 'v')
 				d = strconv.AppendInt(d, int64(n), 10)
 				d = append(d, 'h')
-				d = strconv.AppendInt(d, int64(-run*n), 10)
+				d = strconv.AppendInt(d, -int64(run)*int64(n), 10)
 				d = append(d, 'z')
 			}
 		}

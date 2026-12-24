@@ -265,6 +265,10 @@ func (p *CellPainter) setFg(x, y int, r rune, fg RGBA) {
 // raw-mode Terminal.app (ONLCR off): LF alone doesn't reset column,
 // so rows 1..N would be written to wrapped positions and the frame
 // would end up blank except for the last row.
+//
+// Control and format runes held by cells are replaced (see printable). A frame
+// larger than ansiChunk reaches w in several Writes; the count returned is the
+// total written, including on error.
 func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 	if !p.usable() {
 		return 0, errInconsistent
@@ -303,8 +307,8 @@ func (p *CellPainter) WriteANSI(w io.Writer) (int, error) {
 }
 
 const (
-	// ansiChunk is the size at which WriteANSI hands its buffer to the writer:
-	// a frame of any terminal in use is one Write.
+	// ansiChunk is the size at which WriteANSI hands its buffer to the writer;
+	// a smaller frame is one Write.
 	ansiChunk = 1 << 20
 	// cellBytes is room for one cell: two colour sequences and a rune.
 	cellBytes = 48
@@ -321,13 +325,14 @@ func appendColor(buf []byte, c RGBA) []byte {
 }
 
 // printable is the rune WriteANSI sends for a cell holding r: a C0, DEL or C1
-// control becomes U+FFFD, and the zero rune of an unset Cell a space, so that
-// every cell takes a column and none of it is read as a command.
+// control and a Unicode format character (category Cf) become U+FFFD, and the
+// zero rune of an unset Cell a space. It does not measure widths: a combining
+// mark takes no column and a wide rune takes two.
 func printable(r rune) rune {
 	switch {
 	case r == 0:
 		return ' '
-	case unicode.IsControl(r):
+	case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 		return utf8.RuneError
 	}
 	return r

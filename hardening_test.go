@@ -12,6 +12,8 @@ import (
 	"math"
 	"math/big"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -101,6 +103,16 @@ func TestRectAtTheIntBoundariesAgainstBig(t *testing.T) {
 		for _, b := range sides {
 			// One side under test, mirrored on the other axis.
 			checkRectPair(t, Rect{a[0], b[0], a[1], b[1]}, Rect{b[0], a[0], b[1], a[1]})
+			// Unmirrored: a small rect against one side of any extent, so that
+			// each field is the only unusual one.
+			for _, small := range []Rect{{0, 0, 1, 1}, {7, 3, 2, 5}} {
+				checkRectPair(t, small, Rect{a[0], 0, a[1], 1})
+				checkRectPair(t, small, Rect{0, b[0], 1, b[1]})
+				checkRectPair(t, Rect{a[0], 0, a[1], 1}, small)
+				checkRectPair(t, Rect{0, b[0], 1, b[1]}, small)
+				checkRectPair(t, small, Rect{7, 0, a[1], 1})
+				checkRectPair(t, small, Rect{0, 7, 1, b[1]})
+			}
 		}
 	}
 }
@@ -196,7 +208,7 @@ func fmtANSI(p *CellPainter) []byte {
 			switch {
 			case r == 0:
 				r = ' '
-			case unicode.IsControl(r):
+			case unicode.IsControl(r), unicode.In(r, unicode.Cf):
 				r = utf8.RuneError
 			}
 			fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c",
@@ -219,7 +231,8 @@ var errChunk = errors.New("chunk refused")
 func (c *chunks) Write(b []byte) (int, error) {
 	c.sizes = append(c.sizes, len(b))
 	if len(c.sizes) == c.fail {
-		return 0, errChunk
+		n, _ := c.Buffer.Write(b[:len(b)/2])
+		return n, errChunk
 	}
 	return c.Buffer.Write(b)
 }
@@ -254,10 +267,39 @@ func TestWriteANSIInChunks(t *testing.T) {
 		}
 	}
 	// The error of a piece in the middle stops the frame, and says what left.
-	bad := &chunks{fail: 1}
+	// 90000 cells of 27 bytes and more make three pieces: fail the second, not
+	// the last.
+	p = NewCellPainter(300, 300)
+	bad := &chunks{fail: 2}
 	n, err = p.WriteANSI(bad)
-	if !errors.Is(err, errChunk) || n != 0 || len(bad.sizes) != 1 {
+	if !errors.Is(err, errChunk) || n != bad.Len() || n <= bad.sizes[0] || len(bad.sizes) != 2 {
 		t.Fatalf("WriteANSI = %d, %v after %d writes", n, err, len(bad.sizes))
+	}
+}
+
+func TestWriteANSIReplacesFormatRunes(t *testing.T) {
+	var runes []rune
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.Is(unicode.Cf, r) {
+			runes = append(runes, r)
+		}
+	}
+	// The ones that reorder or hide text are among them.
+	for _, r := range []rune{0xad, 0x200b, 0x200d, 0x202a, 0x202e, 0x2066, 0x2069, 0xfeff, 0xe0001} {
+		if !slices.Contains(runes, r) {
+			t.Fatalf("%U is not in Cf", r)
+		}
+	}
+	p := NewCellPainter(len(runes), 1)
+	for i, r := range runes {
+		p.Cells[i] = Cell{Rune: r}
+	}
+	var out bytes.Buffer
+	if _, err := p.WriteANSI(&out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out.String(), string(utf8.RuneError)); got != len(runes) {
+		t.Fatalf("%d of %d format runes replaced", got, len(runes))
 	}
 }
 

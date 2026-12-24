@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,6 +198,25 @@ func TestTextMetricsSaturate(t *testing.T) {
 	r.SetTextScale(math.MaxInt)
 	if r.TextWidth("") != 0 {
 		t.Errorf("width of nothing = %d", r.TextWidth(""))
+	}
+}
+
+// A scale beyond MaxCoord is refused; the largest one kept places its glyphs
+// without wrapping, on 32 bits too.
+func TestTextAtTheLargestScale(t *testing.T) {
+	r := newRec(t, 40, 30)
+	r.SetTextScale(svgrec.MaxCoord + 1)
+	r.Text(0, 0, "-", black)
+	if !errors.Is(r.Err(), svgrec.ErrRange) {
+		t.Fatalf("Err = %v", r.Err())
+	}
+	r.Reset()
+	r.SetTextScale(svgrec.MaxCoord)
+	r.Text(svgrec.MaxCoord, 0, strings.Repeat("-", 200), black)
+	// The last glyph starts at MaxCoord * (1 + 199*GlyphAdvance).
+	want := "M" + strconv.FormatInt(int64(svgrec.MaxCoord)*(1+199*painter.GlyphAdvance), 10) + " "
+	if r.Err() != nil || !strings.Contains(body(t, r), want) {
+		t.Fatalf("Err = %v, no %q", r.Err(), want)
 	}
 }
 
