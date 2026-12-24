@@ -25,6 +25,11 @@ turn the same calls into different things:
   zero-width joiners and the soft hyphen, and hands a frame larger than 1 MiB
   to the writer in several `Write` calls.
 
+Text metrics do not wrap: `TextWidth`, `TextHeight` (on `PixelPainter` and on
+`svgrec.Recorder`) and `Rect.Area` stop at `math.MaxInt`, and
+`svgrec.Recorder.Text` refuses a text scale above `svgrec.MaxCoord` with
+`ErrRange`.
+
 A widget never learns which one it was handed. That is what lets
 [go-widgets/toolkit](https://github.com/go-widgets/toolkit), whose
 `Widget.Draw` has taken a `painter.Painter` since its v0.6, run unchanged in a
