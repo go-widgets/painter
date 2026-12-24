@@ -161,17 +161,28 @@ func TestOrdinaryTextStaysOnTheShortPath(t *testing.T) {
 	p := NewPixelPainter(make([]byte, 200*40*4), 200, 40)
 	for _, at := range [][2]int{{0, 0}, {-30, 5}, {190, 33}} {
 		p.Text(at[0], at[1], "Hello, world", RGB(1, 2, 3))
-		p.TextWidth("Hello, world")
-		p.TextHeight()
 	}
 	if calls != 0 {
 		t.Fatalf("ordinary text reached the saturating path %d times", calls)
 	}
 	p.Text(math.MaxInt, 0, "a", RGB(1, 2, 3))
-	p.SetTextScale(math.MaxInt)
-	p.TextWidth("a")
-	if calls != 2 {
-		t.Fatalf("the seam saw %d calls, want 2", calls)
+	if calls != 1 {
+		t.Fatalf("the seam saw %d calls, want 1", calls)
+	}
+}
+
+// The union of two ordinary rectangles takes none of the saturating arithmetic.
+func TestOrdinaryUnionStaysOnTheShortPath(t *testing.T) {
+	calls := 0
+	unionSaturated = func() { calls++ }
+	defer func() { unionSaturated = nil }()
+	Rect{-30, 5, 200, 40}.Union(Rect{190, -33, 7, 8})
+	if calls != 0 {
+		t.Fatalf("ordinary rectangles reached the saturating path %d times", calls)
+	}
+	Rect{math.MaxInt - 1, 0, 2, 2}.Union(Rect{0, 0, 1, 1})
+	if calls != 1 {
+		t.Fatalf("the seam saw %d calls, want 1", calls)
 	}
 }
 

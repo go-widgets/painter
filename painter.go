@@ -58,8 +58,8 @@ type Rect struct{ X, Y, W, H int }
 // exact: X+W beyond math.MaxInt does not wrap.
 func (r Rect) Contains(px, py int) bool {
 	// px-r.X is formed only for px >= r.X, where it is exact as a uint.
-	return px >= r.X && py >= r.Y &&
-		uint(px-r.X) < uint(max(r.W, 0)) && uint(py-r.Y) < uint(max(r.H, 0))
+	return px >= r.X && py >= r.Y && r.W > 0 && r.H > 0 &&
+		uint(px-r.X) < uint(r.W) && uint(py-r.Y) < uint(r.H)
 }
 
 // Empty reports whether r covers no unit: a zero or negative width or height.
@@ -97,6 +97,12 @@ func extent(at, n, from int) int {
 	return n - int(past)
 }
 
+// bothOrdinary is ordinary(a) && ordinary(b) as one comparison.
+func bothOrdinary(a, b Rect) bool {
+	return uint(a.X+ordinaryLimit)|uint(a.Y+ordinaryLimit)|uint(a.W)|uint(a.H)|
+		uint(b.X+ordinaryLimit)|uint(b.Y+ordinaryLimit)|uint(b.W)|uint(b.H) < 2*ordinaryLimit
+}
+
 // reach is the width, from from, of a side [at, at+n) with n > 0 and
 // from <= at: math.MaxInt where it does not fit an int.
 func reach(at, n, from int) int {
@@ -123,12 +129,22 @@ func (r Rect) Union(o Rect) Rect {
 		return r
 	}
 	x0, y0 := min(r.X, o.X), min(r.Y, o.Y)
+	if bothOrdinary(r, o) {
+		return Rect{X: x0, Y: y0, W: max(r.X+r.W, o.X+o.W) - x0, H: max(r.Y+r.H, o.Y+o.H) - y0}
+	}
+	if unionSaturated != nil {
+		unionSaturated()
+	}
 	return Rect{
 		X: x0, Y: y0,
 		W: max(reach(r.X, r.W, x0), reach(o.X, o.W, x0)),
 		H: max(reach(r.Y, r.H, y0), reach(o.Y, o.H, y0)),
 	}
 }
+
+// unionSaturated is a test seam: called each time Union sizes its result with
+// overflow checks, which ordinary rectangles must never need.
+var unionSaturated func()
 
 // RGBA is a 32-bit colour value. Painters that can't represent a
 // given RGBA (a cell grid limited to 16 colours, for instance)

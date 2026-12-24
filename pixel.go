@@ -379,11 +379,7 @@ func (p *PixelPainter) TextScale() int {
 // the advance hard-coded, which is a number that has just changed. A width
 // beyond the int range is math.MaxInt.
 func (p *PixelPainter) TextWidth(s string) int {
-	n := p.TextScale()
-	if uint(len(s))|uint(n) < textSmall {
-		return len(s) * glyphAdvance * n
-	}
-	return textWidthSaturated(len(s), n)
+	return satMul(satMul(len(s), glyphAdvance), p.TextScale())
 }
 
 // TextHeight is how tall a line of the built-in font is drawn, math.MaxInt at
@@ -400,17 +396,9 @@ func (p *PixelPainter) TextHeight() int {
 // near the int range.
 const textSmall = 1 << (strconv.IntSize/2 - 4)
 
-// textSaturated is a test seam: called each time text is measured or placed
-// with overflow checks, which ordinary text must never need.
+// textSaturated is a test seam: called each time text is placed with overflow
+// checks, which ordinary text must never need.
 var textSaturated func()
-
-// textWidthSaturated is TextWidth for a length or a scale of textSmall or more.
-func textWidthSaturated(length, n int) int {
-	if textSaturated != nil {
-		textSaturated()
-	}
-	return satMul(satMul(length, glyphAdvance), n)
-}
 
 // smallText reports, in one comparison, that x, y, length and n are all small
 // enough for Text's plain loop. A wrapped x+textSmall is a huge uint.
@@ -427,11 +415,6 @@ func (p *PixelPainter) Text(x, y int, s string, ink RGBA) {
 		p.textWide(x, y, s, n, ink)
 		return
 	}
-	p.textPlain(x, y, s, n, ink)
-}
-
-// textPlain is Text's loop, for coordinates textFits accepts.
-func (p *PixelPainter) textPlain(x, y int, s string, n int, ink RGBA) {
 	for k := 0; k < len(s); k++ {
 		bits, ok := font5x7[s[k]]
 		if !ok {
