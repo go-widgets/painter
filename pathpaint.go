@@ -16,7 +16,7 @@ var _ PathPainter = (*PixelPainter)(nil)
 
 // FillPath fills pth with c under rule. See PathPainter.FillPath.
 func (p *PixelPainter) FillPath(pth *Path, c RGBA, rule FillRule) {
-	if pth == nil || c.A == 0 {
+	if pth == nil || c.A == 0 || !p.usable() {
 		return
 	}
 	cov, ox, oy, w, h, ok := p.rz.Fill(p.shiftPath(pth), rule, p.Width, p.Height)
@@ -31,7 +31,7 @@ func (p *PixelPainter) FillPath(pth *Path, c RGBA, rule FillRule) {
 // segment and a round join/cap disk at every vertex) is computed by the vector
 // rasterizer and composited once.
 func (p *PixelPainter) StrokePath(pth *Path, c RGBA, width float64) {
-	if pth == nil || c.A == 0 {
+	if pth == nil || c.A == 0 || !p.usable() {
 		return
 	}
 	cov, ox, oy, w, h, ok := p.rz.Stroke(p.shiftPath(pth), width, p.Width, p.Height)
@@ -52,7 +52,11 @@ func (p *PixelPainter) shiftPath(pth *Path) *Path {
 	if o.dx == 0 && o.dy == 0 {
 		return pth
 	}
-	dx, dy := float64(o.dx), float64(o.dy)
+	// The whole translation, the residue a saturated push left out included:
+	// a path obeys the same exact rule as a rect, and where float64 cannot
+	// place the result it lands far off the surface, never on the saturated
+	// offset.
+	dx, dy := wideOf(o.dx).add(o.ex).float(), wideOf(o.dy).add(o.ey).float()
 	q := NewPath()
 	pth.Each(func(op vector.PathOp, pts ...[2]float64) {
 		switch op {
@@ -107,10 +111,17 @@ func (p *PixelPainter) composite(cov []float64, ox, oy, w, h int, c RGBA) {
 			y1 = r.Y + r.H
 		}
 	}
+	if x0 >= x1 {
+		return // nothing visible (also keeps the row slice below well formed)
+	}
 	for y := y0; y < y1; y++ {
-		crow := cov[(y-oy)*w : (y-oy)*w+w] // this row's coverage; crow[x-ox] = col x
-		for x := x0; x < x1; x++ {
-			a := crow[x-ox]
+		// This row's coverage over the visible columns: crow[i] = column x0+i. Most
+		// of a stroke's grid is empty, so the scan below is the hot loop: a range
+		// over a re-sliced row has no per-element index arithmetic or bounds check.
+		base := (y-oy)*w - ox
+		crow := cov[base+x0 : base+x1]
+		for i, a := range crow {
+			x := x0 + i
 			if a <= 0 {
 				continue
 			}
@@ -123,9 +134,6 @@ func (p *PixelPainter) composite(cov []float64, ox, oy, w, h int, c RGBA) {
 				continue
 			}
 			off := (y*p.Width + x) * 4
-			if off+3 >= len(p.Buf) {
-				continue // degenerate under-sized buffer; PutPixel drops these too
-			}
 			p.blendInto(off, col)
 		}
 	}

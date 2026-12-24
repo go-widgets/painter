@@ -186,14 +186,97 @@ func TestBoxEnlargedAxisStaysNearestWhenTheOtherShrinks(t *testing.T) {
 	}
 }
 
-// A Buf shorter than Width*Height*4 is tolerated like PutPixel tolerates it: the
-// rows that do not fit are skipped, not fatal.
-func TestBoxDownscaleSkipsRowsBeyondAShortBuf(t *testing.T) {
+// A picture reduced across and stretched down repeats one source row for many
+// destination rows. Each repeat must equal the row drawn on its own, with the
+// transparent and translucent pixels a skipped result leaves, and the cost must
+// follow the destination's area, not height times the source's width.
+func TestBoxStretchedAxisRepeatsOneRow(t *testing.T) {
+	const sw, dw, dh = 4000, 97, 300
+	src := make([]byte, sw*4)
+	for i := 0; i < sw; i++ {
+		a := byte(255)
+		switch {
+		case i < 700:
+			a = 0
+		case i%7 == 0:
+			a = byte(i % 251)
+		}
+		src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = byte(i), byte(i*3), byte(i*7), a
+	}
+	one := newPix(dw, 1)
+	one.DrawImage(Rect{W: dw, H: 1}, src, sw, 1)
+	p := newPix(dw, dh)
+	p.DrawImage(Rect{W: dw, H: dh}, src, sw, 1)
+	for y := 0; y < dh; y++ {
+		for x := 0; x < dw; x++ {
+			if got, want := pixAt(p, x, y), pixAt(one, x, 0); got != want {
+				t.Fatalf("(%d,%d): %v, want %v", x, y, got, want)
+			}
+		}
+	}
+
+	// Structurally: the one source row is summed once, whatever the destination
+	// height and the source width (no timing: it must hold under -race and on slow
+	// runners).
+	for _, c := range [][3]int{{4000, 100, 300}, {1_000_000, 100, 1000}, {4000, 97, 1}} {
+		big := make([]byte, c[0]*4)
+		for i := range big {
+			big[i] = byte(i)
+		}
+		sums := 0
+		boxRowSummed = func() { sums++ }
+		q := newPix(c[1], c[2])
+		q.DrawImage(Rect{W: c[1], H: c[2]}, big, c[0], 1)
+		boxRowSummed = nil
+		if sums != 1 {
+			t.Fatalf("%dx1 into %dx%d: %d row sums, want 1", c[0], c[1], c[2], sums)
+		}
+	}
+}
+
+// A repeated row is put from the pixels the first sum produced, not from the
+// pooled scratch of an earlier picture: after a large opaque picture, a stretched
+// one with transparent columns draws nothing where the first row drew nothing.
+func TestBoxRepeatedRowIgnoresAnEarlierPicture(t *testing.T) {
+	for _, dw := range []int{97, 100} { // 97: the general sum, 100: whole groups
+		const sw, dh = 4000, 40
+		opaque := make([]byte, sw*4)
+		for i := range opaque {
+			opaque[i] = 0xFF
+		}
+		warm := newPix(dw, dh)
+		warm.DrawImage(Rect{W: dw, H: dh}, opaque, sw, 1)
+		src := make([]byte, sw*4)
+		for i := 2000; i < sw; i++ { // the left half stays transparent
+			src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = 10, 20, 30, byte(1+i%254)
+		}
+		one := newPix(dw, 1)
+		one.DrawImage(Rect{W: dw, H: 1}, src, sw, 1)
+		p := newPix(dw, dh)
+		p.DrawImage(Rect{W: dw, H: dh}, src, sw, 1)
+		for y := 0; y < dh; y++ {
+			for x := 0; x < dw; x++ {
+				if got, want := pixAt(p, x, y), pixAt(one, x, 0); got != want {
+					t.Fatalf("dw %d (%d,%d): %v, want %v", dw, x, y, got, want)
+				}
+			}
+		}
+		if got := pixAt(p, 0, dh-1); got.A != 0 {
+			t.Fatalf("dw %d: a transparent column shows %v", dw, got)
+		}
+	}
+}
+
+// A Buf shorter than Width*Height*4 is an inconsistent painter: it draws
+// nothing, and does not panic.
+func TestBoxDownscaleDrawsNothingOnAShortBuf(t *testing.T) {
 	p := newPix(8, 8)
 	p.Buf = p.Buf[:8*4*3] // three rows of eight
-	p.DrawImage(Rect{W: 8, H: 8}, checker(16, 16), 16, 16)
-	if got := pixAt(p, 0, 2); got.A != 255 {
-		t.Fatalf("a row that fits was not drawn: %v", got)
+	calm(t, "box downscale", func() { p.DrawImage(Rect{W: 8, H: 8}, checker(16, 16), 16, 16) })
+	for i, b := range p.Buf {
+		if b != 0 {
+			t.Fatalf("byte %d = %d on an inconsistent painter", i, b)
+		}
 	}
 }
 
@@ -215,7 +298,7 @@ func FuzzDrawImageBox(f *testing.F) {
 		before := append([]byte(nil), p.Buf...)
 		clip := Rect{X: 5, Y: 5, W: int(cw) % 30, H: int(ch) % 30}
 		p.PushClip(clip)
-		p.DrawImage(Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, src, w, h)
+		calm(t, "fuzz draw", func() { p.DrawImage(Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, src, w, h) })
 		p.PopClip()
 		for y := 0; y < sz; y++ {
 			for x := 0; x < sz; x++ {
@@ -227,7 +310,7 @@ func FuzzDrawImageBox(f *testing.F) {
 			}
 		}
 		// A short source is ignored, never read past.
-		p.DrawImage(Rect{W: int(dw), H: int(dh)}, src[:len(src)/2], w, h)
+		calm(t, "fuzz short source", func() { p.DrawImage(Rect{W: int(dw), H: int(dh)}, src[:len(src)/2], w, h) })
 	})
 }
 
@@ -364,8 +447,8 @@ func TestBoxSkipsTransparentPixels(t *testing.T) {
 	}
 }
 
-// A buffer shorter than Width*Height*4 is tolerated.
-func TestBoxShortBufIsTolerated(t *testing.T) {
+// A buffer shorter than Width*Height*4 draws nothing and does not panic.
+func TestBoxShortBufDrawsNothing(t *testing.T) {
 	p := newPix(8, 8)
 	p.Buf = p.Buf[:10]
 	src := make([]byte, 32*32*4)
@@ -373,7 +456,7 @@ func TestBoxShortBufIsTolerated(t *testing.T) {
 		src[i] = 0xFF
 	}
 	noPanic(t, "short Buf", func() { p.DrawImage(Rect{W: 8, H: 8}, src, 32, 32) })
-	if p.Buf[0] != 0xFF || p.Buf[4] != 0xFF {
-		t.Fatalf("the pixels that fit were not drawn: %v", p.Buf[:8])
+	if p.Buf[0] != 0 || p.Buf[4] != 0 {
+		t.Fatalf("an inconsistent painter drew: %v", p.Buf[:8])
 	}
 }

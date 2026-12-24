@@ -210,7 +210,7 @@ func TestDrawImageMatchesTheLoopItReplaced(t *testing.T) {
 				if tc.clip != nil {
 					p.PushClip(*tc.clip)
 				}
-				f(p)
+				calm(t, "draw "+tc.name, func() { f(p) })
 				if tc.clip != nil {
 					p.PopClip()
 				}
@@ -250,26 +250,25 @@ func TestDrawImageRowWithAlphaFallsOutOfTheFastPath(t *testing.T) {
 	}
 }
 
-// A Buf shorter than Width*Height*4 is tolerated rather than fatal, the same
-// way PutPixel tolerates it: the blit fills what exists and stops. Both the
-// row-copy path and the per-pixel path have to survive it.
+// A Buf shorter than Width*Height*4 is an inconsistent painter: the blit draws
+// nothing. Both the row-copy path and the per-pixel path have to refuse it.
 func TestDrawImageShortBuffer(t *testing.T) {
 	src := srcImage(4, 4)
 
 	// Row copy: the last rows fall outside the truncated buffer.
 	short := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
-	short.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4)
-	if short.Buf[3] == 0 {
-		t.Error("the rows that did fit were not painted")
+	calm(t, "DrawImage row copy", func() { short.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4) })
+	if short.Buf[3] != 0 {
+		t.Error("an inconsistent painter was painted")
 	}
 
 	// Per-pixel: a clip forces the slow path over the same short buffer.
 	short2 := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	short2.PushClip(Rect{X: 0, Y: 0, W: 4, H: 4})
-	short2.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4)
+	calm(t, "DrawImage clipped", func() { short2.DrawImage(Rect{X: 0, Y: 0, W: 4, H: 4}, src, 4, 4) })
 	short2.PopClip()
-	if short2.Buf[3] == 0 {
-		t.Error("the rows that did fit were not painted on the clipped path")
+	if short2.Buf[3] != 0 {
+		t.Error("an inconsistent painter was painted on the clipped path")
 	}
 }
 

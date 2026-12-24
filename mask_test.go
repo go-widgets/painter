@@ -76,7 +76,7 @@ func TestDrawMaskMatchesTheLoopItReplaced(t *testing.T) {
 				if tc.clip != nil {
 					p.PushClip(*tc.clip)
 				}
-				f(p)
+				calm(t, "draw "+tc.name, func() { f(p) })
 				if tc.clip != nil {
 					p.PopClip()
 				}
@@ -125,7 +125,7 @@ func TestDrawMaskBlendsExactlyLikePutPixel(t *testing.T) {
 				for i := 0; i < len(p.Buf); i += 4 {
 					p.Buf[i], p.Buf[i+1], p.Buf[i+2], p.Buf[i+3] = ground.R, ground.G, ground.B, ground.A
 				}
-				f(p)
+				calm(t, "draw", func() { f(p) })
 				return p
 			}
 			dst := Rect{X: 0, Y: 0, W: 256, H: 1}
@@ -192,16 +192,16 @@ func TestDrawMaskRejectsNonsense(t *testing.T) {
 	}
 }
 
-// A short Buf is tolerated the way PutPixel tolerates it.
+// A short Buf is an inconsistent painter: nothing is drawn.
 func TestDrawMaskShortBuffer(t *testing.T) {
 	p := &PixelPainter{Buf: make([]byte, 4*2*4), Width: 4, Height: 4}
 	m := make([]byte, 16)
 	for i := range m {
 		m[i] = 255
 	}
-	p.DrawMask(Rect{X: 0, Y: 0, W: 4, H: 4}, m, 4, RGBA{R: 1, G: 2, B: 3, A: 255})
-	if p.Buf[3] == 0 {
-		t.Error("the rows that did fit were not painted")
+	calm(t, "DrawMask", func() { p.DrawMask(Rect{X: 0, Y: 0, W: 4, H: 4}, m, 4, RGBA{R: 1, G: 2, B: 3, A: 255}) })
+	if p.Buf[3] != 0 {
+		t.Error("an inconsistent painter was painted")
 	}
 }
 

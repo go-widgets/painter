@@ -51,6 +51,7 @@ needs it type-asserts, and draws something sensible when the answer is no:
 | Interface | Methods | File |
 | --- | --- | --- |
 | `Clipper` | `PushClip`, `PopClip` | `clip.go` |
+| `ClipBounder` | `ClipBounds` (the clip in force, in the caller's coordinates; PixelPainter and CellPainter) | `clip.go` |
 | `Translator` | `PushTranslate`, `PopTranslate` | `translate.go` |
 | `PathPainter` | `FillPath`, `StrokePath` | `path.go`, `pathpaint.go` |
 | `ImagePainter` | `DrawImage` | `image.go` |

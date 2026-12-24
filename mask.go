@@ -31,7 +31,7 @@ type MaskPainter interface {
 // Where it may write is decided once, like every other primitive here, so the
 // per-pixel work is a coverage lookup and a blend and nothing else.
 func (p *PixelPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
-	if dst.W <= 0 || dst.H <= 0 || stride <= 0 || ink.A == 0 {
+	if dst.W <= 0 || dst.H <= 0 || stride <= 0 || ink.A == 0 || !p.usable() {
 		return
 	}
 	dst = shiftRect(p.off, dst)
@@ -44,19 +44,20 @@ func (p *PixelPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
 		return
 	}
 
+	// A caller whose mask is shorter than the rectangle it named has a bug; the
+	// painter drops the rows it cannot read rather than panicking, exactly as it
+	// drops a short Buf. The rows that fit are the first ones, up to lastRow,
+	// found once by a division: no product of row and stride is ever formed
+	// (a stride of half the int range would wrap it to a plausible small offset).
+	need := eff.X - dst.X + eff.W
+	if need > len(mask) {
+		return
+	}
+	lastRow := satAdd(dst.Y, (len(mask)-need)/stride)
 	full := ink.A == 0xFF
-	for y := eff.Y; y < eff.Y+eff.H; y++ {
-		maskRow := (y - dst.Y) * stride
+	for y := eff.Y; y < eff.Y+eff.H && y <= lastRow; y++ {
 		dstRow := y * p.Width * 4
-		if maskRow+(eff.X-dst.X)+eff.W > len(mask) {
-			// A caller whose mask is shorter than the rectangle it named has a
-			// bug; the painter drops the rows it cannot read rather than
-			// panicking, exactly as it drops a short Buf.
-			continue
-		}
-		if dstRow+(eff.X+eff.W)*4 > len(p.Buf) {
-			continue
-		}
+		maskRow := (y - dst.Y) * stride
 		for x := eff.X; x < eff.X+eff.W; x++ {
 			cov := mask[maskRow+(x-dst.X)]
 			if cov == 0 {
@@ -97,18 +98,27 @@ func (p *CellPainter) DrawMask(dst Rect, mask []byte, stride int, ink RGBA) {
 	if dst.W <= 0 || dst.H <= 0 || stride <= 0 || ink.A == 0 {
 		return
 	}
-	for dy := 0; dy < dst.H; dy++ {
-		row := dy * stride
-		if row+dst.W > len(mask) {
+	// Only the cells the grid and the clip let through are visited: dst may be
+	// far larger than the grid.
+	// Surface coordinates, see CellPainter.DrawImage.
+	dst = shiftRect(p.off, dst)
+	off, far := p.off, p.far
+	p.off, p.far = nil, false
+	defer func() { p.off, p.far = off, far }()
+	v := p.visible(dst)
+	for y := v.Y; y < v.Y+v.H; y++ {
+		dy := y - dst.Y
+		if !rowFits(dy, stride, dst.W, len(mask)) {
 			continue
 		}
-		for dx := 0; dx < dst.W; dx++ {
-			if mask[row+dx] < 128 {
+		row := dy * stride
+		for x := v.X; x < v.X+v.W; x++ {
+			if mask[row+x-dst.X] < 128 {
 				continue
 			}
 			// PutPixel already promotes a pixel to a filled cell and applies
 			// the clip and translation.
-			p.PutPixel(dst.X+dx, dst.Y+dy, ink)
+			p.PutPixel(x, y, ink)
 		}
 	}
 }

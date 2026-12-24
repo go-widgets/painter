@@ -12,6 +12,12 @@ import "github.com/go-gfx/gfx/vector"
 // buffer + stride mirror the toolkit's current Draw signature; a
 // widget migrated to Painter renders identically to today's toolkit
 // output.
+//
+// A PixelPainter is not safe for concurrent use: its clip and translation
+// stacks and its rasterizer are shared by every call, so one painter is drawn on
+// by one goroutine at a time. DrawImage keeps no state of its own on the painter,
+// so it may run on several goroutines into disjoint regions of one buffer, with
+// no clip or translation being changed meanwhile.
 type PixelPainter struct {
 	// textScale magnifies the built-in bitmap font; 0 and 1 both mean 1:1.
 	textScale int
@@ -34,10 +40,10 @@ type PixelPainter struct {
 	// means the whole surface. Managed via PushClip / PopClip.
 	clip []Rect
 
-	// off is the active translation stack; the top is added to every
-	// coordinate before it is clipped or written. Managed via
-	// PushTranslate / PopTranslate — see Translator.
-	off []offset
+	// xlate is the active translation: the top is added to every coordinate
+	// before it is clipped or written. Managed via PushTranslate / PopTranslate
+	// — see Translator.
+	xlate
 
 	// rz is the go-gfx/gfx/vector rasterizer that turns FillPath / StrokePath
 	// outlines into per-pixel coverage. It owns reusable scratch (the coverage
@@ -55,17 +61,23 @@ func (p *PixelPainter) PushClip(r Rect) { p.clip = pushClip(p.clip, shiftRect(p.
 // PopClip removes the most recent PushClip. Implements Clipper.
 func (p *PixelPainter) PopClip() { p.clip = popClip(p.clip) }
 
+// ClipBounds reports the clip in force in the caller's coordinates. Implements
+// ClipBounder.
+func (p *PixelPainter) ClipBounds() (Rect, bool) { return clipBounds(p.clip, p.off) }
+
 // PushTranslate shifts subsequent drawing by dx,dy, on top of any enclosing
 // translation. Implements Translator.
-func (p *PixelPainter) PushTranslate(dx, dy int) { p.off = pushOffset(p.off, dx, dy) }
+func (p *PixelPainter) PushTranslate(dx, dy int) { p.push(dx, dy) }
 
 // PopTranslate removes the most recent PushTranslate. Implements Translator.
-func (p *PixelPainter) PopTranslate() { p.off = popOffset(p.off) }
+func (p *PixelPainter) PopTranslate() { p.pop() }
 
 // NewPixelPainter builds a fresh painter over an already-allocated
-// buffer. The buffer must be exactly `4*width*height` bytes; a
-// mismatch is not policed here (the primitive calls just no-op on
-// out-of-bounds writes).
+// buffer. The buffer must hold `4*width*height` bytes at least. A painter
+// whose width, height and buffer disagree (a negative size, or a buffer too
+// short) is not refused here: every primitive on it draws nothing, and none
+// panics, whatever the sizes (the check does not form width*height*4, which
+// wraps a 32-bit int).
 func NewPixelPainter(buf []byte, width, height int) *PixelPainter {
 	return &PixelPainter{Buf: buf, Width: width, Height: height}
 }
@@ -110,7 +122,7 @@ func (p *PixelPainter) order(c RGBA) (b0, b1, b2 uint8) {
 // the rest of the rectangle is that row copied. A translucent fill still
 // composites pixel by pixel, because its result depends on what was underneath.
 func (p *PixelPainter) FillRect(r Rect, c RGBA) {
-	if r.W <= 0 || r.H <= 0 || c.A == 0 {
+	if r.W <= 0 || r.H <= 0 || c.A == 0 || !p.usable() {
 		return
 	}
 	r = shiftRect(p.off, r)
@@ -123,15 +135,12 @@ func (p *PixelPainter) FillRect(r Rect, c RGBA) {
 		return
 	}
 
+	// usable and eff inside the surface: every row lies inside Buf, and the byte
+	// offset of the first one is stepped by one stride per row, not multiplied.
+	stride, rowBytes := p.Width*4, eff.W*4
 	first := -1
-	for y := eff.Y; y < eff.Y+eff.H; y++ {
-		dstRow := y * p.Width * 4
-		lo, hi := dstRow+eff.X*4, dstRow+(eff.X+eff.W)*4
-		// A caller may hand over a Buf shorter than Width*Height*4, exactly as
-		// PutPixel tolerates; a row that does not fit is skipped, not fatal.
-		if hi > len(p.Buf) {
-			continue
-		}
+	for y, lo := 0, eff.Y*stride+eff.X*4; y < eff.H; y, lo = y+1, lo+stride {
+		hi := lo + rowBytes
 
 		if c.A != 0xFF {
 			for off := lo; off < hi; off += 4 {
@@ -141,7 +150,7 @@ func (p *PixelPainter) FillRect(r Rect, c RGBA) {
 		}
 
 		if first >= 0 {
-			copy(p.Buf[lo:hi], p.Buf[first:first+eff.W*4])
+			copy(p.Buf[lo:hi], p.Buf[first:first+rowBytes])
 			continue
 		}
 
@@ -151,7 +160,9 @@ func (p *PixelPainter) FillRect(r Rect, c RGBA) {
 		row := p.Buf[lo:hi]
 		b0, b1, b2 := p.order(c)
 		row[0], row[1], row[2], row[3] = b0, b1, b2, 0xFF
-		for filled := 4; filled < len(row); filled *= 2 {
+		// The step is bounded by what is left: filled*2 wrapped a 32-bit int for a
+		// row above 2^30 bytes.
+		for filled := 4; filled < len(row); filled += min(filled, len(row)-filled) {
 			copy(row[filled:], row[:filled])
 		}
 		first = lo
@@ -174,27 +185,60 @@ func (p *PixelPainter) StrokeRect(r Rect, c RGBA, lineW int) {
 	if lineW < 1 {
 		lineW = 1
 	}
-	for i := 0; i < lineW; i++ {
-		in := Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}
-		if in.W <= 0 || in.H <= 0 {
-			return // the rings met in the middle; anything further is outside
-		}
-		p.strokeOutline(in, c)
+	// The rings are walked in SURFACE coordinates, the way FillRect does: r moved
+	// by the translation once, exactly, with no translation left for the pixel
+	// writes below. In the caller's coordinates the right edge of a box at the
+	// top of the int range is not representable and its units were dropped.
+	r = shiftRect(p.off, r)
+	saved := p.xlate
+	p.xlate = xlate{}
+	// Only the rings that reach the visible part are drawn: a rect far larger
+	// than the surface has as many rings as lineW and half its side, nearly all
+	// of them off the surface.
+	// Nothing visible makes v the zero Rect, for which ringSpan returns no ring.
+	v := p.visible(r)
+	lo, hi := ringSpan(r, v, lineW)
+	for i := lo; i <= hi; i++ {
+		// ringSpan stops at the middle of the rect: the ring is never empty.
+		p.strokeOutline(Rect{X: r.X + i, Y: r.Y + i, W: r.W - 2*i, H: r.H - 2*i}, c)
 	}
+	// Not deferred: a defer costs 13 ns on a 1.9 us thin border, and nothing
+	// between the save and this line calls out of the package (the surface is the
+	// painter's own buffer), so only an already refused index could panic here.
+	p.xlate = saved
 }
 
-// strokeOutline paints the one-pixel outline of r.
+// usable reports whether Width, Height and Buf agree: Width and Height are not
+// negative and Buf holds Width*Height pixels. A painter that fails it draws
+// nothing, and every primitive asks once, before it forms an index.
+func (p *PixelPainter) usable() bool { return areaFits(len(p.Buf)/4, p.Width, p.Height) }
+
+// visible is the part of r this painter can write, in the caller's coordinates:
+// see [visibleRect]. It is the zero Rect for an inconsistent painter.
+func (p *PixelPainter) visible(r Rect) Rect {
+	if !p.usable() {
+		return Rect{}
+	}
+	return visibleRect(p.off, p.clip, p.Width, p.Height, r)
+}
+
+// strokeOutline paints the one-pixel outline of r. It walks the visible part of
+// each edge, not the edge: r may be far larger than the surface.
 func (p *PixelPainter) strokeOutline(r Rect, c RGBA) {
-	for x := r.X; x < r.X+r.W; x++ {
+	v := p.visible(r) // the zero Rect when nothing shows: every run below is then empty
+	right, bottom := satAdd(r.X, r.W-1), satAdd(r.Y, r.H-1)
+	x0, x1 := clipRun(r.X, r.W, v.X, v.X+v.W)
+	for x := x0; x < x1; x++ {
 		p.PutPixel(x, r.Y, c)
-		p.PutPixel(x, r.Y+r.H-1, c)
+		p.PutPixel(x, bottom, c)
 	}
 	// Skip the corner rows here — the horizontal runs above already painted the
 	// four corner pixels. Painting them again double-composites a translucent
 	// stroke, darkening the corners relative to the edges.
-	for y := r.Y + 1; y < r.Y+r.H-1; y++ {
+	y0, y1 := clipRun(r.Y+1, r.H-2, v.Y, v.Y+v.H)
+	for y := y0; y < y1; y++ {
 		p.PutPixel(r.X, y, c)
-		p.PutPixel(r.X+r.W-1, y, c)
+		p.PutPixel(right, y, c)
 	}
 }
 
@@ -216,17 +260,55 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 	// funnels through — FillRect, StrokeRect and the rounded pair all reach
 	// the surface by calling this. Shifting in each public method instead
 	// would apply the offset once per layer of composition.
-	x, y = shiftPoint(p.off, x, y)
-	if x < 0 || y < 0 || x >= p.Width || y >= p.Height {
+	//
+	// The common painter has a simple translation (cached as dx, dy, zero when
+	// none) and a surface whose sides are far below sideLimit: the shift is then
+	// one add per axis, and a sum that wraps the int range lands outside the
+	// surface, as the saturated one would. Anything else takes putPixelExact.
+	if p.far || uint(p.Width)|uint(p.Height) >= sideLimit {
+		p.putPixelExact(x, y, c)
+		return
+	}
+	x += p.dx
+	y += p.dy
+	// One unsigned compare is both sign and upper bound; Width and Height are
+	// below sideLimit, so the area below cannot wrap. A buffer shorter than the
+	// surface draws nothing at all (usable), not only the pixels past its end.
+	if uint(x) >= uint(p.Width) || uint(y) >= uint(p.Height) || uint(p.Width)*uint(p.Height) > uint(len(p.Buf))/4 {
 		return
 	}
 	if !clipAllows(p.clip, x, y) {
 		return
 	}
 	off := (y*p.Width + x) * 4
-	if off < 0 || off+3 >= len(p.Buf) {
+	p.blendInto(off, c)
+}
+
+// putPixelExact is PutPixel for a translation with a residue or beyond nearMax,
+// or a surface of sizes the fast path does not take (a side at sideLimit or
+// more, or a negative one).
+func (p *PixelPainter) putPixelExact(x, y int, c RGBA) {
+	if len(p.off) != 0 {
+		if p.far {
+			x, y = shiftPointFar(p.off, x, y)
+		} else if nx, ny, ok := shiftPoint(p.off, x, y); ok {
+			x, y = nx, ny
+		} else {
+			x, y = shiftPointSat(p.off, x, y)
+		}
+	}
+	// x and y are inside the surface here, so Width and Height are positive and
+	// the sign tests of usable are already paid.
+	// One unsigned compare is both sign and upper bound. A negative Width makes
+	// uint(Width) huge, but then areaFitsPos fails (its product reaches 2^63 or
+	// more, past any buffer) unless Height is 0, where every y is refused.
+	if uint(x) >= uint(p.Width) || uint(y) >= uint(p.Height) || !areaFitsPos(len(p.Buf)/4, p.Width, p.Height) {
 		return
 	}
+	if !clipAllows(p.clip, x, y) {
+		return
+	}
+	off := (y*p.Width + x) * 4
 	p.blendInto(off, c)
 }
 
@@ -240,23 +322,25 @@ func (p *PixelPainter) PutPixel(x, y int, c RGBA) {
 //     byte included so the result over an opaque ground stays opaque.
 func (p *PixelPainter) blendInto(off int, c RGBA) {
 	b0, b1, b2 := p.order(c)
-	if c.A == 0xFF {
-		p.Buf[off] = b0
-		p.Buf[off+1] = b1
-		p.Buf[off+2] = b2
-		p.Buf[off+3] = 0xFF
+	// One bounds check for the four bytes, not one per store.
+	if c.A == 0 {
 		return
 	}
-	if c.A == 0 {
+	px := p.Buf[off : off+4 : off+4]
+	if c.A == 0xFF {
+		px[0] = b0
+		px[1] = b1
+		px[2] = b2
+		px[3] = 0xFF
 		return
 	}
 	a := uint32(c.A)
 	ia := 255 - a
 	blend := func(src, dst uint8) uint8 { return uint8((uint32(src)*a + uint32(dst)*ia + 127) / 255) }
-	p.Buf[off] = blend(b0, p.Buf[off])
-	p.Buf[off+1] = blend(b1, p.Buf[off+1])
-	p.Buf[off+2] = blend(b2, p.Buf[off+2])
-	p.Buf[off+3] = uint8(a + uint32(p.Buf[off+3])*ia/255)
+	px[0] = blend(b0, px[0])
+	px[1] = blend(b1, px[1])
+	px[2] = blend(b2, px[2])
+	px[3] = uint8(a + uint32(px[3])*ia/255)
 }
 
 // SetTextScale magnifies the built-in font by a whole number.

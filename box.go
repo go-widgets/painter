@@ -5,6 +5,7 @@
 package painter
 
 import (
+	"math/bits"
 	"sync"
 
 	"github.com/go-simd/boxfilter"
@@ -56,15 +57,25 @@ const boxMaxWeight = 66051
 type boxAxis struct {
 	srcN, dstN int64 // reduced by their gcd
 	down       bool
+	huge       bool // srcN*dstN does not fit int64: span works in 128 bits
+	slow       bool // !down || huge: span takes the general path
 }
 
 func newBoxAxis(srcN, dstN int) boxAxis {
 	s, d := int64(srcN), int64(dstN)
 	if dstN < srcN {
 		g := gcd64(s, d)
-		return boxAxis{srcN: s / g, dstN: d / g, down: true}
+		s, d = s/g, d/g
+		// span takes x up to the UNREDUCED dstN, so the bound on x*srcN is the
+		// reduced srcN times the unreduced dstN, not times the reduced one.
+		// span also adds the reduced d to that product (the ceiling's d-1, and
+		// (i0+1)*d), so the bound is srcN*dstN + d, not srcN*dstN alone.
+		hi, lo := bits.Mul64(uint64(s), uint64(dstN))
+		lo, carry := bits.Add64(lo, uint64(d), 0)
+		huge := hi != 0 || carry != 0 || lo>>63 != 0
+		return boxAxis{srcN: s, dstN: d, down: true, huge: huge, slow: huge}
 	}
-	return boxAxis{srcN: s, dstN: d}
+	return boxAxis{srcN: s, dstN: d, slow: true}
 }
 
 func gcd64(a, b int64) int64 {
@@ -92,9 +103,8 @@ type boxSpan struct {
 }
 
 func (a boxAxis) span(x int) boxSpan {
-	if !a.down {
-		i := int(int64(x) * a.srcN / a.dstN)
-		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
+	if a.slow {
+		return a.spanSlow(x)
 	}
 	lo, hi := int64(x)*a.srcN, int64(x+1)*a.srcN
 	i0 := int(lo / a.dstN)
@@ -107,15 +117,83 @@ func (a boxAxis) span(x int) boxSpan {
 	return s
 }
 
+// spanSlow is span for the axes that are not reduced or whose products need 128
+// bits; the common reduced axis stays free of both tests.
+func (a boxAxis) spanSlow(x int) boxSpan {
+	if !a.down {
+		// x*srcN is formed in 128 bits: x is below dstN, which on the axis that
+		// is NOT being reduced may be any size the caller named.
+		i := scaleIdx(x, int(a.srcN), int(a.dstN))
+		return boxSpan{i0: i, i1: i + 1, w0: 1, wm: 1, w1: 1}
+	}
+	return a.spanWide(x)
+}
+
+// spanWide is span for an axis whose srcN*dstN reaches 2^63, where x*srcN wraps
+// an int64. x is below dstN, so x*srcN < srcN*dstN and its quotient by dstN is
+// below srcN: Div64 cannot overflow. r is x*srcN mod dstN, the offset of the
+// span inside its first source pixel, and r+srcN fits a uint64 because both
+// are below 2^63.
+func (a boxAxis) spanWide(x int) boxSpan {
+	src, dst := uint64(a.srcN), uint64(a.dstN)
+	hi, lo := bits.Mul64(uint64(x), src)
+	q, r := bits.Div64(hi, lo, dst)
+	end := r + src
+	k := end / dst
+	if end%dst != 0 {
+		k++
+	}
+	s := boxSpan{i0: int(q), i1: int(q + k), wm: dst}
+	s.w0 = min(src, dst-r)
+	if k > 1 {
+		s.w1 = end - (k-1)*dst
+	}
+	return s
+}
+
 // boxScratch is the per-call working memory, pooled across calls.
 type boxScratch struct {
 	xs  []boxSpan
 	v32 []uint32 // the vertical row, narrow path
 	v64 []uint64 // the vertical row, wide path
 	g32 []uint32 // the SumGroups result
+	res []RGBA   // the pixels of the last row produced
 }
 
 var boxPool = sync.Pool{New: func() any { return new(boxScratch) }}
+
+// boxKeep is the largest scratch slice, in elements, that goes back to the pool.
+// The working rows grow with the visible source width (16 to 32 bytes a column),
+// so one reduction of a huge single-row picture would otherwise leave a buffer
+// several times the size of that picture pinned in the pool for the life of the
+// process. A larger slice is dropped for the collector instead; ordinary
+// pictures are far below it and keep reusing theirs.
+const boxKeep = 1 << 18
+
+// boxRelease returns sc to the pool, first dropping every slice above boxKeep.
+func boxRelease(sc *boxScratch) {
+	if cap(sc.xs) > boxKeep {
+		sc.xs = nil
+	}
+	if cap(sc.v32) > boxKeep {
+		sc.v32 = nil
+	}
+	if cap(sc.v64) > boxKeep {
+		sc.v64 = nil
+	}
+	if cap(sc.g32) > boxKeep {
+		sc.g32 = nil
+	}
+	if cap(sc.res) > boxKeep {
+		sc.res = nil
+	}
+	boxPool.Put(sc)
+}
+
+// boxRowSummed is a test seam: called once for every destination row whose
+// source rows are summed (not for a row put again from the previous one).
+// Nil outside tests.
+var boxRowSummed func()
 
 // grow returns s resized to n, reallocating only when it is too small.
 func grow[T any](s []T, n int) []T {
@@ -169,11 +247,9 @@ func boxHSpan[T uint32 | uint64](v []T, s *boxSpan, lo int) (r, g, b, a uint64) 
 func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 	boxReduce(dst, eff, src, srcW, srcH, func(y, xi int, c RGBA) {
 		dOff := y*p.Width*4 + (eff.X+xi)*4
-		if dOff+4 > len(p.Buf) {
-			return // a Buf shorter than Width*Height*4 is tolerated, like PutPixel
-		}
 		if c.A == 0xFF && !p.swap {
-			p.Buf[dOff], p.Buf[dOff+1], p.Buf[dOff+2], p.Buf[dOff+3] = c.R, c.G, c.B, 0xFF
+			px := p.Buf[dOff : dOff+4 : dOff+4]
+			px[0], px[1], px[2], px[3] = c.R, c.G, c.B, 0xFF
 		} else {
 			p.blendInto(dOff, c)
 		}
@@ -182,10 +258,20 @@ func (p *PixelPainter) drawImageBox(dst, eff Rect, src []byte, srcW, srcH int) {
 
 // boxReduce averages the source under every pixel of eff (not empty) and hands
 // each result with alpha >= 1 to put as (surface row y, column xi within eff).
+//
+// A picture reduced on the vertical axis never repeats a source row span from one
+// destination row to the next, so its loop carries no row bookkeeping at all
+// (that bookkeeping in one shared loop cost the reduced case about 3 % on a 64 to
+// 16 picture); a stretched vertical axis takes boxReduceStretch, which puts a
+// repeated row again instead of summing it again.
 func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c RGBA)) {
 	ax, ay := newBoxAxis(srcW, dst.W), newBoxAxis(srcH, dst.H)
+	if !ay.down {
+		boxReduceStretch(ax, ay, dst, eff, src, srcW, srcH, put)
+		return
+	}
 	sc := boxPool.Get().(*boxScratch)
-	defer boxPool.Put(sc)
+	defer boxRelease(sc)
 	sc.xs = grow(sc.xs, eff.W)
 	for xi := range sc.xs {
 		sc.xs[xi] = ax.span(eff.X - dst.X + xi)
@@ -197,9 +283,9 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 	// Whole groups of srcN source pixels, every weight 1, and the sums still
 	// fit a uint32: the horizontal pass is one SumGroups call.
 	groups := !wide && ax.down && ax.dstN == 1 && norm <= boxMaxWeight
-	// ... and the rows too: a whole-number vertical ratio (or no reduction, one
-	// row) is the SumBlocks kernel, which sums the n x m blocks in registers.
-	blocks := groups && (ay.dstN == 1 || !ay.down)
+	// ... and the rows too: a whole-number vertical ratio is the SumBlocks kernel,
+	// which sums the n x m blocks in registers.
+	blocks := groups && ay.dstN == 1
 	if wide {
 		sc.v64 = grow(sc.v64, 4*(hi-lo))
 	} else {
@@ -264,6 +350,82 @@ func boxReduce(dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c 
 			}
 			continue
 		}
+		for xi := range sc.xs {
+			r, g, b, a := boxHSpan(sc.v32, &sc.xs[xi], lo)
+			emit(y, xi, r, g, b, a)
+		}
+	}
+}
+
+// boxReduceStretch is boxReduce for a vertical axis that is not reduced: its
+// total weight is 1 and a destination row lies inside one source row.
+func boxReduceStretch(ax, ay boxAxis, dst, eff Rect, src []byte, srcW, srcH int, put func(y, xi int, c RGBA)) {
+	sc := boxPool.Get().(*boxScratch)
+	defer boxRelease(sc)
+	sc.xs = grow(sc.xs, eff.W)
+	for xi := range sc.xs {
+		sc.xs[xi] = ax.span(eff.X - dst.X + xi)
+	}
+	lo, hi := sc.xs[0].i0, sc.xs[eff.W-1].i1
+	norm := ax.norm()
+	// Whole groups of srcN source pixels, every weight 1: with one source row
+	// the whole sum is one SumBlocks call.
+	groups := ax.down && ax.dstN == 1 && norm <= boxMaxWeight
+	sc.v32 = grow(sc.v32, 4*(hi-lo))
+	sc.g32 = grow(sc.g32, 4*eff.W)
+
+	// res keeps the pixels of the row just produced (A == 0: nothing drawn), so a
+	// destination row that covers the very source rows, at the very weights, of
+	// the one before is put again instead of summed again: a picture stretched
+	// on one axis and reduced on the other repeats one source row for many
+	// destination rows, and each sum reads the source's whole visible width.
+	sc.res = grow(sc.res, eff.W)
+	raw := put
+	put = func(y, xi int, c RGBA) {
+		sc.res[xi] = c
+		raw(y, xi, c)
+	}
+	emit := func(y, xi int, r, g, b, a uint64) {
+		if 2*a < norm {
+			return // alpha rounds to 0: nothing to draw
+		}
+		put(y, xi, RGBA{
+			R: boxDiv(r, a),
+			G: boxDiv(g, a),
+			B: boxDiv(b, a),
+			A: uint8((2*a + norm) / (2 * norm)),
+		})
+	}
+
+	var prev boxSpan
+	havePrev := false
+	for y := eff.Y; y < eff.Y+eff.H; y++ {
+		vs := ay.span(y - dst.Y)
+		if havePrev && vs == prev {
+			for xi, c := range sc.res {
+				if c.A != 0 {
+					raw(y, xi, c)
+				}
+			}
+			continue
+		}
+		prev, havePrev = vs, true
+		clear(sc.res) // stays zero where the alpha rounds to 0: nothing to draw
+		if boxRowSummed != nil {
+			boxRowSummed()
+		}
+		// One source row, i0, of weight w0.
+		if groups {
+			// Every weight 1 on both axes: one pass, no accumulator row.
+			boxfilter.SumBlocks(sc.g32, src[(vs.i0*srcW+lo)*4:], srcW*4, int(ax.srcN), 1)
+			for xi := range sc.xs {
+				o := xi * 4
+				emit(y, xi, uint64(sc.g32[o]), uint64(sc.g32[o+1]), uint64(sc.g32[o+2]), uint64(sc.g32[o+3]))
+			}
+			continue
+		}
+		clear(sc.v32)
+		boxfilter.AccumPremul(sc.v32, src[(vs.i0*srcW+lo)*4:(vs.i0*srcW+hi)*4], uint32(vs.w0))
 		for xi := range sc.xs {
 			r, g, b, a := boxHSpan(sc.v32, &sc.xs[xi], lo)
 			emit(y, xi, r, g, b, a)

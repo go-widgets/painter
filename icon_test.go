@@ -6,8 +6,14 @@ package painter
 
 import (
 	"bytes"
+	"math"
 	"testing"
 )
+
+// halfRange is 1<<62 on a 64-bit int and 1<<30 on a 32-bit one: half the int
+// range, so that doubling it overflows on either (a literal 1<<62 does not
+// compile for GOARCH=386).
+const halfRange = math.MaxInt>>1 + 1
 
 func TestIconSize(t *testing.T) {
 	for _, c := range []struct{ w, h, mw, mh, pad, ew, eh int }{
@@ -21,7 +27,7 @@ func TestIconSize(t *testing.T) {
 		{16, 16, 20, 20, 4, 12, 12}, // the margin makes it shrink
 		{16, 16, 8, 8, 4, 16, 16},   // the margin eats the box: unchanged
 		{16, 16, 100, 100, -5, 16, 16},
-		{16, 16, 1 << 62, 1 << 62, 1 << 62, 16, 16}, // no overflow
+		{16, 16, halfRange, halfRange, halfRange, 16, 16}, // no overflow
 	} {
 		if w, h := IconSize(c.w, c.h, c.mw, c.mh, c.pad); w != c.ew || h != c.eh {
 			t.Errorf("IconSize(%d,%d,%d,%d,%d) = %d,%d want %d,%d", c.w, c.h, c.mw, c.mh, c.pad, w, h, c.ew, c.eh)
@@ -81,7 +87,7 @@ func FuzzIconBGRAOver(f *testing.F) {
 	f.Add([]byte{1, 2, 3, 4}, 1, 1, 8, 8, 0)
 	f.Add(bytes.Repeat([]byte{9, 9, 9, 200}, 64), 8, 8, 9, 11, 3)
 	f.Add([]byte{}, 1<<30, 1<<30, 1, 1, 1)
-	f.Add(bytes.Repeat([]byte{9, 9, 9, 200}, 64), 8, 8, -1<<62, 1<<62, 1<<62)
+	f.Add(bytes.Repeat([]byte{9, 9, 9, 200}, 64), 8, 8, -halfRange, halfRange, halfRange)
 	f.Fuzz(func(t *testing.T, src []byte, sw, sh, mw, mh, pad int) {
 		w, h, b := IconBGRAOver(src, sw, sh, mw, mh, pad, RGB(1, 2, 3))
 		if b == nil {
