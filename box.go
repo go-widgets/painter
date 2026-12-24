@@ -34,7 +34,7 @@ import (
 // premultiplied to at most 255*255, so the weighted sums are exact integers and
 // the only rounding left is the final division, rounded half up: every byte
 // differs from the real-number mean by at most one half, which the tests assert
-// against a float64 oracle.
+// against a math/big oracle.
 //
 // The work is two separable passes, VERTICAL FIRST. The rows a destination row
 // covers are premultiplied and accumulated, at their weights, into one row of
