@@ -21,8 +21,9 @@ turn the same calls into different things:
   background) with a 24-bit ANSI serialiser. `NewCellPainter` takes at most
   4194304 cells (2048x2048); a larger or negative size gives a painter with no
   cells, on which every call draws nothing. `WriteANSI` replaces C0/C1 control
-  runes with U+FFFD, and hands a frame larger than 1 MiB to the writer in
-  several `Write` calls.
+  and Unicode format (category Cf) runes with U+FFFD, which includes the
+  zero-width joiners and the soft hyphen, and hands a frame larger than 1 MiB
+  to the writer in several `Write` calls.
 
 A widget never learns which one it was handed. That is what lets
 [go-widgets/toolkit](https://github.com/go-widgets/toolkit), whose
@@ -160,7 +161,7 @@ as symbols.
 **Limits.** Painter methods return no error, so a refused call is dropped, the
 first error is kept, and `Err()` and `SVG()` report it. Text must be valid
 UTF-8 and made of XML 1.0 characters; coordinates are bounded by `MaxCoord`
-(1<<24) and the canvas by `MaxDim` (1<<14); `Limits` bounds one call
+(1<<24), as is the text scale, and the canvas by `MaxDim` (1<<14); `Limits` bounds one call
 (`MaxCallBytes`, 4 MiB), the whole document (`MaxTotalBytes`, 64 MiB) and an
 image (`MaxImagePixels`, 1 Mi). The fuzz targets parse the output back with
 `encoding/xml` and fail on any element or attribute outside the writer's own
