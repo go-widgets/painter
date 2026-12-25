@@ -50,6 +50,7 @@ func TestSurfaceBoundsInconsistent(t *testing.T) {
 	for _, p := range []surfaceBounded{
 		painter.NewPixelPainter(make([]byte, 3), 7, 5),
 		painter.NewCellPainter(-1, 5),
+		&painter.CellPainter{W: 7, H: 5}, // fewer cells than W*H
 	} {
 		p.PushTranslate(3, 3)
 		if got := p.SurfaceBounds(); got != (painter.Rect{}) {
