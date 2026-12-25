@@ -13,8 +13,9 @@ package painter
 // The clip is not taken into account. A unit outside the rectangle (Contains
 // false) is never written, with the same exception at math.MaxInt as
 // [ClipBounder]. It is the zero Rect for a surface that cannot be drawn on. W
-// and H are never negative, and X+W and Y+H never overflow. PixelPainter,
-// CellPainter and the svgrec Recorder implement it.
+// and H are never negative, and X+W and Y+H never overflow: a surface that a
+// translation moved past the int range is cut to what can be named, down to the
+// zero Rect. PixelPainter, CellPainter and the svgrec Recorder implement it.
 type SurfaceBounder interface {
 	SurfaceBounds() Rect
 }

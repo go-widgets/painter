@@ -23,3 +23,12 @@ func TestSurfaceBounds(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// The zero Recorder has no surface, translated or not.
+func TestSurfaceBoundsZeroRecorder(t *testing.T) {
+	var r svgrec.Recorder
+	r.PushTranslate(5, 6)
+	if got := r.SurfaceBounds(); got != (painter.Rect{}) {
+		t.Errorf("got %v", got)
+	}
+}

@@ -59,16 +59,29 @@ func TestSurfaceBoundsInconsistent(t *testing.T) {
 	}
 }
 
-// A translation at the end of the int range leaves X+W representable.
+// A translation at the end of the int range keeps the surface where it can be
+// named, and yields the zero Rect where it lies past math.MaxInt. Translations
+// add up exactly, so two of them do not wrap back into range.
 func TestSurfaceBoundsFarTranslation(t *testing.T) {
 	p := painter.NewPixelPainter(make([]byte, 4*4*4), 4, 4)
-	for _, d := range []int{math.MaxInt, math.MinInt} {
-		p.PushTranslate(d, d)
-		r := p.SurfaceBounds()
-		if r.W < 0 || r.H < 0 || r.X > math.MaxInt-r.W || r.Y > math.MaxInt-r.H {
-			t.Errorf("translation %d: %v", d, r)
+	for _, tc := range []struct {
+		d, times int
+		want     painter.Rect
+	}{
+		{math.MaxInt, 1, painter.Rect{X: -math.MaxInt, Y: -math.MaxInt, W: 4, H: 4}},
+		{math.MaxInt, 2, painter.Rect{}},
+		{math.MinInt, 1, painter.Rect{}},
+		{math.MinInt, 2, painter.Rect{}},
+	} {
+		for range tc.times {
+			p.PushTranslate(tc.d, tc.d)
 		}
-		p.PopTranslate()
+		if got := p.SurfaceBounds(); got != tc.want {
+			t.Errorf("translation %d x%d: got %v, want %v", tc.d, tc.times, got, tc.want)
+		}
+		for range tc.times {
+			p.PopTranslate()
+		}
 	}
 }
 

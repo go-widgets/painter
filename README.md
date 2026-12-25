@@ -71,8 +71,9 @@ needs it type-asserts, and draws something sensible when the answer is no:
 | `FacePainter` | `TextFace` | `face.go` |
 | `RasterPainter` | `Raster` (a marker) | `raster.go` |
 
-`svgrec.Recorder` (`svgrec/`) implements `Clipper`, `Translator`, `PathPainter`,
-`ImagePainter` and `MaskPainter`, and records instead of drawing (below).
+`svgrec.Recorder` (`svgrec/`) implements `Clipper`, `SurfaceBounder`,
+`Translator`, `PathPainter`, `ImagePainter` and `MaskPainter`, and records
+instead of drawing (below).
 
 `IconBGRAOver` (`icon.go`) renders a decoded RGBA picture, shrunk to fit a box
 and composited over a background colour, as the top-down BGRA a native button
@@ -125,8 +126,9 @@ widget.Draw(r, painter.LightTheme())
 doc, err := r.SVG() // err is the first call that was refused, if any
 ```
 
-It implements `Clipper`, `Translator`, `PathPainter`, `ImagePainter` and
-`MaskPainter`. It does not implement `FacePainter` (below) or `RasterPainter`.
+It implements `Clipper`, `SurfaceBounder`, `Translator`, `PathPainter`,
+`ImagePainter` and `MaskPainter`. It does not implement `FacePainter` (below) or
+`RasterPainter`.
 
 | Painter call | SVG | Faithful? |
 | --- | --- | --- |
