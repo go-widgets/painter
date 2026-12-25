@@ -63,6 +63,7 @@ needs it type-asserts, and draws something sensible when the answer is no:
 | --- | --- | --- |
 | `Clipper` | `PushClip`, `PopClip` | `clip.go` |
 | `ClipBounder` | `ClipBounds` (the clip in force, in the caller's coordinates; PixelPainter and CellPainter) | `clip.go` |
+| `SurfaceBounder` | `SurfaceBounds` (the surface in the caller's coordinates, any translation taken back out; PixelPainter, CellPainter and svgrec.Recorder) | `surfacebounds.go` |
 | `Translator` | `PushTranslate`, `PopTranslate` | `translate.go` |
 | `PathPainter` | `FillPath`, `StrokePath` | `path.go`, `pathpaint.go` |
 | `ImagePainter` | `DrawImage` | `image.go` |
